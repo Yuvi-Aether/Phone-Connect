@@ -29,11 +29,24 @@ kotlin {
         }
     }
     sourceSets {
+        // Android and desktop both run on the JVM. Keep sockets, crypto and storage shared.
+        val javaMain by creating {
+            dependsOn(commonMain.get())
+            dependencies {
+                implementation(libs.zxing.core)
+            }
+        }
+        androidMain.get().dependsOn(javaMain)
+        jvmMain.get().dependsOn(javaMain)
+        jvmMain.dependencies {
+            implementation(libs.bouncycastle.pkix)
+        }
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
         }
         commonMain.dependencies {
+            implementation(libs.kotlinx.coroutinesCore)
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)

@@ -1,0 +1,578 @@
+package application.phoneconnect.connection
+
+import application.phoneconnect.model.ConnectionState
+import application.phoneconnect.model.ConnectionStatus
+import application.phoneconnect.model.DeviceIdentity
+import application.phoneconnect.model.DevicePlatform
+import application.phoneconnect.model.LanEndpoint
+import application.phoneconnect.model.TrustedDevice
+import application.phoneconnect.pairing.PairingPayload
+import application.phoneconnect.pairing.PairingState
+import application.phoneconnect.pairing.PhoneConnectController
+import application.phoneconnect.pairing.ThemePreference
+import application.phoneconnect.pairing.isShortPairingCode
+import application.phoneconnect.pairing.normalizePairingCode
+import application.phoneconnect.security.InstallationStore
+import application.phoneconnect.security.publicKey
+import application.phoneconnect.security.randomToken
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.ConnectException
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.SocketTimeoutException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.Signature
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlin.io.encoding.Base64
+
+private class PairingNoLongerTrusted : Exception()
+
+/** A TLS LAN control channel. Feature payloads are deliberately left to later phases. */
+class LanController(
+    private val store: InstallationStore,
+    private val serverContext: SSLContext? = null,
+    private val serverFingerprint: String? = null,
+    private val listenPort: Int = DEFAULT_PORT,
+    private val now: () -> Long = System::currentTimeMillis,
+) : PhoneConnectController {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutableState = MutableStateFlow(PairingState(store.identity(), store.trustedDevices(), theme = store.theme()))
+    override val state = mutableState.asStateFlow()
+    private val closed = AtomicBoolean(false)
+    private val connecting = AtomicBoolean(false)
+    private val findingPc = AtomicBoolean(false)
+    private val creatingInvitation = AtomicBoolean(false)
+    private val sessions = ConcurrentHashMap<String, SSLSocket>()
+    private val sockets = ConcurrentHashMap.newKeySet<SSLSocket>()
+    private val workers = Semaphore(8)
+    private val invitationLock = Any()
+    private var invitation: ManualInvitation? = null
+    private var approval: CompletableDeferred<Boolean>? = null
+    @Volatile private var listener: SSLServerSocket? = null
+    @Volatile private var discoverySocket: DatagramSocket? = null
+
+    init {
+        if (serverContext != null) scope.launch { startServer() }
+        scope.launch {
+            while (!closed.get()) {
+                delay(1000)
+                synchronized(invitationLock) {
+                    if (invitation?.let { it.payload.expiresAtEpochMillis <= now() } == true) {
+                        invitation = null
+                        mutableState.update {
+                            it.copy(offer = null, manualCode = null, message = "Pairing code expired. Create a new code.")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startServer() {
+        try {
+            val server = serverContext!!.serverSocketFactory.createServerSocket() as SSLServerSocket
+            listener = server
+            server.reuseAddress = true
+            server.bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), listenPort))
+            scope.launch { startDiscovery(server.localPort) }
+            if (closed.get()) {
+                server.close()
+                return
+            }
+            val addresses = NetworkInterface.getNetworkInterfaces().toList()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>()
+                .mapNotNull { address ->
+                    runCatching { LanEndpoint(address.hostAddress!!, server.localPort).host }.getOrNull()
+                }.distinct().sorted()
+            mutableState.update { it.copy(localAddresses = addresses,
+                message = if (addresses.isEmpty()) "Connect this PC to a local Wi-Fi network to pair a phone." else null) }
+            while (!closed.get()) {
+                val socket = server.accept() as SSLSocket
+                if (!workers.tryAcquire()) {
+                    socket.close()
+                    continue
+                }
+                sockets.add(socket)
+                scope.launch {
+                    try {
+                        serve(socket)
+                    } finally {
+                        sockets.remove(socket)
+                        socket.close()
+                        workers.release()
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            if (!closed.get()) reportError("LAN listener unavailable: ${error.message}. Check port $listenPort and restart.")
+        }
+    }
+
+    private fun startDiscovery(port: Int) {
+        try {
+            DatagramSocket(InetSocketAddress("0.0.0.0", port)).use { socket ->
+                discoverySocket = socket
+                if (closed.get()) return
+                servePairingDiscovery(socket) {
+                    synchronized(invitationLock) { invitation?.payload?.expiresAtEpochMillis?.let { it > now() } == true }
+                }
+            }
+        } catch (_: java.io.IOException) {
+            // QR and direct address entry remain available if discovery is blocked.
+        }
+    }
+
+    override fun createPairingCode(host: String) {
+        runCatching {
+            val server = listener?.takeIf { it.isBound && !it.isClosed } ?: error("LAN listener is not ready")
+            val offer = PairingPayload(store.identity(), LanEndpoint(host, server.localPort),
+                requireNotNull(serverFingerprint), randomToken(), now() + PairingPayload.MAX_LIFETIME_MILLIS)
+            if (!creatingInvitation.compareAndSet(false, true)) return
+            // Build the code key off the UI thread, then publish the QR and code together.
+            scope.launch {
+                try {
+                    val manual = ManualInvitation(offer)
+                    synchronized(invitationLock) {
+                        if (closed.get() || store.identity() != offer.device) return@launch
+                        check(approval == null) { "Approve or reject the pending request first" }
+                        invitation = manual
+                        mutableState.update { it.copy(offer = offer, manualCode = manual.code, message = null) }
+                    }
+                } catch (error: Exception) {
+                    reportError(error.message ?: "Cannot create pairing code")
+                } finally {
+                    creatingInvitation.set(false)
+                }
+            }
+        }.onFailure { reportError(it.message ?: "Cannot create pairing code") }
+    }
+
+    override fun scanPairingCode(raw: String) {
+        runCatching { PairingPayload.parse(raw.trim(), now()) }
+            .onSuccess { offer -> mutableState.update { it.copy(scannedOffer = offer, message = null) } }
+            .onFailure { reportError(it.message ?: "Invalid pairing code") }
+    }
+
+    override fun findPcByCode(code: String, host: String) {
+        val normalizedCode = normalizePairingCode(code)
+        if (!isShortPairingCode(normalizedCode)) return reportError("Enter the 12 characters shown on the PC.")
+        val address = host.trim()
+        val endpoint = if (address.isEmpty()) null else runCatching { LanEndpoint(address, listenPort) }
+            .getOrElse { return reportError("Enter the local IPv4 address shown on the PC.") }
+        if (closed.get() || connecting.get() || !findingPc.compareAndSet(false, true)) return
+        mutableState.update { it.copy(findingPc = true, message = null, scannedOffer = null) }
+        scope.launch {
+            try {
+                val candidates = endpoint?.let(::listOf) ?: findPairingEndpoints(listenPort)
+                check(candidates.isNotEmpty()) { "No PC found. Check Wi-Fi or enter the PC address." }
+                val offer = candidates.firstNotNullOfOrNull { candidate ->
+                    if (closed.get()) return@launch
+                    runCatching {
+                        lookupPairingOffer(candidate, normalizedCode, now) { socket, opened ->
+                            if (opened) {
+                                sockets.add(socket)
+                                if (closed.get()) socket.close()
+                            } else sockets.remove(socket)
+                        }
+                    }.getOrNull()
+                }
+                checkNotNull(offer) { "No PC matched that code. Check the code and PC address, or create a fresh code." }
+                mutableState.update { it.copy(scannedOffer = offer) }
+            } catch (error: Exception) {
+                if (!closed.get()) reportError(error.message ?: "Cannot find the PC.")
+            } finally {
+                findingPc.set(false)
+                mutableState.update { it.copy(findingPc = false) }
+            }
+        }
+    }
+
+    override fun cancelScannedDevice() { mutableState.update { it.copy(scannedOffer = null) } }
+
+    override fun confirmScannedDevice() {
+        val offer = state.value.scannedOffer ?: return
+        runCatching { offer.validateTime(now()) }.onFailure {
+            reportError(it.message ?: "Code expired")
+            return
+        }
+        if (connecting.get()) return
+        mutableState.update { it.copy(scannedOffer = null) }
+        openConnection(offer.device, offer.endpoint, offer.certificateFingerprint, offer.token)
+    }
+
+    override fun approveIncomingDevice(approve: Boolean) {
+        synchronized(invitationLock) { approval?.complete(approve) }
+    }
+
+    override fun dismissPairAgain() {
+        mutableState.update { it.copy(pairAgainDevice = null) }
+    }
+
+    override fun connect(deviceId: String) {
+        val device = store.trustedDevices().find { it.identity.id == deviceId }
+            ?: return reportError("This pairing is gone. Create a new pairing code on Windows.")
+        val endpoint = device.endpoint ?: return reportError("Reconnect from the phone.")
+        val pin = device.certificateFingerprint ?: return reportError("Pair this device again.")
+        openConnection(device.identity, endpoint, pin, "")
+    }
+
+    private fun openConnection(expected: DeviceIdentity, endpoint: LanEndpoint, pin: String, token: String) {
+        if (closed.get() || !connecting.compareAndSet(false, true)) return
+        if (sessions.containsKey(expected.id)) {
+            connecting.set(false)
+            return
+        }
+        mutableState.update { it.copy(busy = true, message = null) }
+        connection(expected.id, ConnectionStatus.Connecting, "Connecting over local Wi-Fi…")
+        scope.launch {
+            var socket: SSLSocket? = null
+            try {
+                socket = pinnedContext(pin).socketFactory.createSocket() as SSLSocket
+                sockets.add(socket)
+                socket.configure()
+                socket.connect(InetSocketAddress(endpoint.host, endpoint.port), 8000)
+                socket.startHandshake()
+                val input = DataInputStream(socket.inputStream)
+                val output = DataOutputStream(socket.outputStream)
+                val local = store.identity()
+                val mode = if (token.isEmpty()) "CONNECT" else "PAIR"
+                output.writeUTF(PROTOCOL)
+                output.writeUTF(mode)
+                output.writeDevice(local)
+                output.writeUTF(Base64.Default.encode(store.keys.public.encoded))
+                output.writeUTF(token)
+                output.flush()
+                check(input.readUTF() == "CHALLENGE") { "PC refused this connection. Pair again." }
+                val challenge = input.readBlock(32)
+                output.writeBlock(sign(store.keys, proofData(mode, local, token, challenge)))
+                output.flush()
+                // Desktop consent can take longer than normal network traffic.
+                socket.soTimeout = 65_000
+                val response = input.readUTF()
+                if (response == PAIRING_REVOKED && token.isEmpty()) throw PairingNoLongerTrusted()
+                check(response == "ACCEPT") { "Pairing was rejected, expired, or revoked. Create a new code." }
+                val remote = input.readDevice()
+                check(remote.id == expected.id && remote.platform == DevicePlatform.Windows) { "Unexpected PC identity" }
+                output.writeUTF("ACK")
+                output.flush()
+                val ready = input.readUTF()
+                if (ready == PAIRING_REVOKED && token.isEmpty()) throw PairingNoLongerTrusted()
+                check(ready == "READY") { "PC could not save pairing" }
+                socket.soTimeout = IO_TIMEOUT_MILLIS
+                val certificate = socket.session.peerCertificates.first() as java.security.cert.X509Certificate
+                synchronized(store) {
+                    val previous = store.trustedDevices().find { it.identity.id == remote.id }
+                    // A local revoke during a reconnect must never restore trust.
+                    if (token.isEmpty() && previous?.certificateFingerprint != pin) return@launch
+                    store.saveTrust(TrustedDevice(remote, Base64.Default.encode(certificate.publicKey.encoded), pin,
+                        endpoint, previous?.pairedAtEpochMillis ?: now()))
+                    sessions[remote.id] = socket
+                }
+                refreshTrust()
+                connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local Wi-Fi · TLS 1.2")
+                mutableState.update { it.copy(busy = false, message = "Connected to ${remote.name}") }
+                connecting.set(false)
+                coroutineScope {
+                    // Read continuously so a PC revocation is processed even between heartbeats.
+                    val heartbeat = launch {
+                        try {
+                            delay(3000)
+                            while (!closed.get() && !socket.isClosed) {
+                                synchronized(socket) {
+                                    output.writeUTF("PING")
+                                    output.writeUTF(store.identity().name)
+                                    output.flush()
+                                }
+                                delay(3000)
+                            }
+                        } catch (error: Exception) {
+                            socket.close()
+                            throw error
+                        }
+                    }
+                    try {
+                        while (!closed.get() && !socket.isClosed) {
+                            val reply = input.readUTF()
+                            if (reply == PAIRING_REVOKED) throw PairingNoLongerTrusted()
+                            check(reply == "PONG") { "Invalid connection response" }
+                            updateRemoteName(remote.id, input.readUTF())
+                        }
+                    } finally { heartbeat.cancel() }
+                }
+            } catch (_: PairingNoLongerTrusted) {
+                if (!closed.get()) {
+                    synchronized(store) {
+                        val saved = store.trustedDevices().find { it.identity.id == expected.id }
+                        if (saved?.certificateFingerprint == pin) {
+                            store.removeTrust(expected.id)
+                            mutableState.update {
+                                it.copy(trustedDevices = store.trustedDevices(), pairAgainDevice = saved.identity)
+                            }
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                if (!closed.get() && socket?.isClosed != true) {
+                    val message = when {
+                        error is ConnectException || error is SocketTimeoutException ->
+                            "Couldn't reach ${expected.name}. Open Phone Connect on the PC and check that both devices are on the same Wi-Fi."
+                        token.isNotEmpty() ->
+                            "Pairing failed: ${error.message ?: "PC unavailable"}. Check Wi-Fi and try a new code."
+                        else ->
+                            "Couldn't connect to ${expected.name}. If the pairing was revoked, create a new pairing code on Windows."
+                    }
+                    reportError(message)
+                }
+            } finally {
+                socket?.let {
+                    sessions.remove(expected.id, it)
+                    sockets.remove(it)
+                    runCatching { it.close() }
+                }
+                connecting.set(false)
+                mutableState.update { it.copy(busy = false) }
+                connection(expected.id, ConnectionStatus.Disconnected, "Disconnected")
+            }
+        }
+    }
+
+    private suspend fun serve(socket: SSLSocket) {
+        var remoteId: String? = null
+        try {
+            socket.configure()
+            socket.startHandshake()
+            val input = DataInputStream(socket.inputStream)
+            val output = DataOutputStream(socket.outputStream)
+            require(input.readUTF() == PROTOCOL) { "Unsupported connection protocol" }
+            val mode = input.readUTF()
+            if (mode == LOOKUP_PAIRING_CODE) {
+                val manual = synchronized(invitationLock) {
+                    invitation?.takeIf { it.payload.expiresAtEpochMillis > now() }
+                } ?: return
+                if (!manual.proveToPhone(input, output)) return
+                synchronized(invitationLock) {
+                    if (invitation !== manual || manual.payload.expiresAtEpochMillis <= now()) return
+                    output.writeUTF(manual.payload.encode())
+                    output.flush()
+                }
+                return
+            }
+            require(mode == "PAIR" || mode == "CONNECT")
+            val remote = input.readDevice()
+            require(remote.platform == DevicePlatform.Android)
+            val encodedKey = input.readUTF()
+            require(encodedKey.length in 1..4096)
+            val key = publicKey(encodedKey)
+            require((key as java.security.interfaces.RSAPublicKey).modulus.bitLength() in 2048..4096)
+            val token = input.readUTF()
+            require(token.length <= 64)
+            if (mode == "CONNECT") require(token.isEmpty())
+            else synchronized(invitationLock) { validateInvitation(token) }
+            val challenge = ByteArray(32).also(SecureRandom()::nextBytes)
+            output.writeUTF("CHALLENGE")
+            output.writeBlock(challenge)
+            output.flush()
+            val proof = input.readBlock(512)
+            check(Signature.getInstance("SHA256withRSA").run {
+                initVerify(key)
+                update(proofData(mode, remote, token, challenge))
+                verify(proof)
+            }) { "Device authentication failed" }
+            if (mode == "CONNECT" && !trustsPhone(remote.id, encodedKey)) {
+                output.writeRevoked()
+                return
+            }
+            if (mode == "PAIR") {
+                val decision = synchronized(invitationLock) {
+                    validateInvitation(token)
+                    check(approval == null) { "Another pairing request is pending" }
+                    invitation = null // Consume once, before waiting for consent.
+                    CompletableDeferred<Boolean>().also {
+                        approval = it
+                        mutableState.update { state -> state.copy(offer = null, manualCode = null, incomingDevice = remote) }
+                    }
+                }
+                val accepted = try { withTimeout(60_000) { decision.await() } } finally {
+                    synchronized(invitationLock) {
+                        approval = null
+                        mutableState.update { it.copy(incomingDevice = null) }
+                    }
+                }
+                if (!accepted) {
+                    output.writeUTF("REJECT")
+                    output.flush()
+                    return
+                }
+            }
+            check(!sessions.containsKey(remote.id)) { "Device already connected" }
+            output.writeUTF("ACCEPT")
+            output.writeDevice(store.identity())
+            output.flush()
+            check(input.readUTF() == "ACK")
+            // A revocation made during a reconnect handshake must not recreate trust.
+            synchronized(store) {
+                if (mode == "CONNECT" && !trustsPhone(remote.id, encodedKey)) {
+                    output.writeRevoked()
+                    return
+                }
+                check(sessions.putIfAbsent(remote.id, socket) == null) { "Device already connected" }
+                remoteId = remote.id
+                val previous = store.trustedDevices().find { it.identity.id == remote.id }
+                store.saveTrust(TrustedDevice(remote, encodedKey, null, null, previous?.pairedAtEpochMillis ?: now()))
+                synchronized(socket) {
+                    output.writeUTF("READY")
+                    output.flush()
+                }
+            }
+            refreshTrust()
+            connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local Wi-Fi · TLS 1.2")
+            while (!closed.get() && !socket.isClosed) {
+                val command = input.readUTF()
+                if (command == "REVOKE") {
+                    store.removeTrust(remote.id)
+                    refreshTrust()
+                    return
+                }
+                require(command == "PING")
+                val name = input.readUTF()
+                if (store.trustedDevices().none { it.identity.id == remote.id }) {
+                    synchronized(socket) { output.writeRevoked() }
+                    return
+                }
+                updateRemoteName(remote.id, name)
+                synchronized(socket) {
+                    output.writeUTF("PONG")
+                    output.writeUTF(store.identity().name)
+                    output.flush()
+                }
+            }
+        } catch (error: Exception) {
+            if (remoteId != null && !closed.get() && !socket.isClosed) {
+                reportError("Phone disconnected. Reconnect from the phone.")
+            }
+        } finally {
+            remoteId?.let {
+                sessions.remove(it, socket)
+                connection(it, ConnectionStatus.Disconnected, "Disconnected")
+            }
+        }
+    }
+
+    private fun trustsPhone(deviceId: String, encodedKey: String): Boolean =
+        store.trustedDevices().any { it.identity.id == deviceId && it.publicKey == encodedKey }
+
+    private fun validateInvitation(token: String) {
+        val offer = invitation?.payload ?: error("Create a new pairing code")
+        offer.validateTime(now())
+        require(MessageDigest.isEqual(offer.token.toByteArray(), token.toByteArray())) { "Invalid pairing token" }
+    }
+
+    private fun updateRemoteName(id: String, name: String) {
+        synchronized(store) {
+            val trusted = store.trustedDevices().find { it.identity.id == id } ?: return
+            if (trusted.identity.name != name) {
+                store.saveTrust(trusted.copy(identity = trusted.identity.copy(name = name)))
+                refreshTrust()
+            }
+        }
+    }
+
+    private fun refreshTrust() { mutableState.update { it.copy(trustedDevices = store.trustedDevices()) } }
+
+    private fun connection(id: String, status: ConnectionStatus, detail: String) {
+        mutableState.update { state -> state.copy(connections = state.connections.filterNot { it.deviceId == id } +
+            ConnectionState(id, status, detail = detail)) }
+    }
+
+    override fun disconnect(deviceId: String) {
+        val socket = sessions.remove(deviceId)
+        connection(deviceId, ConnectionStatus.Disconnected, "Disconnected")
+        mutableState.update { it.copy(message = "Disconnected") }
+        // Conscrypt sends TLS close_notify during close(), so teardown is network I/O too.
+        if (socket != null) scope.launch { runCatching { socket.close() } }
+    }
+
+    override fun revoke(deviceId: String) {
+        scope.launch {
+            runCatching {
+                store.removeTrust(deviceId)
+                refreshTrust()
+                sessions[deviceId]?.let { socket ->
+                    runCatching {
+                        synchronized(socket) {
+                            DataOutputStream(socket.outputStream).apply {
+                                writeUTF(if (serverContext == null) "REVOKE" else PAIRING_REVOKED)
+                                flush()
+                            }
+                        }
+                    }
+                }
+                disconnect(deviceId)
+                mutableState.update {
+                    it.copy(message = "Pairing revoked. To reconnect, create a new pairing code on Windows.")
+                }
+            }.onFailure { reportError("Cannot revoke pairing: ${it.message}") }
+        }
+    }
+
+    override fun rename(name: String) {
+        runCatching {
+            store.rename(name.trim())
+            synchronized(invitationLock) {
+                invitation = null
+                mutableState.update {
+                    it.copy(device = store.identity(), offer = null, manualCode = null, message = "Device name saved")
+                }
+            }
+        }.onFailure { reportError(it.message ?: "Invalid device name") }
+    }
+
+    override fun setTheme(theme: ThemePreference) {
+        runCatching {
+            store.setTheme(theme)
+            mutableState.update { it.copy(theme = theme) }
+        }
+            .onFailure { reportError("Cannot save appearance: ${it.message}") }
+    }
+
+    override fun reportError(message: String) { mutableState.update { it.copy(message = message) } }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        synchronized(invitationLock) {
+            approval?.complete(false)
+            invitation = null
+        }
+        scope.launch {
+            runCatching { listener?.close() }
+            discoverySocket?.close()
+            sockets.forEach { runCatching { it.close() } }
+            scope.cancel()
+        }
+    }
+
+    companion object { const val DEFAULT_PORT = 47589 }
+}

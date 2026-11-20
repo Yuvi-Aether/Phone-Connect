@@ -20,6 +20,7 @@ compose.desktop {
         mainClass = "application.phoneconnect.MainKt"
 
         nativeDistributions {
+            modules("jdk.crypto.ec")
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "application.phoneconnect"
             packageVersion = "1.0.0"
