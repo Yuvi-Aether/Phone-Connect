@@ -7,14 +7,33 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import android.os.Build
+import android.provider.OpenableColumns
 import application.phoneconnect.connection.LanController
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: LanController
+    private var fileRecipient: String? = null
+    private val filePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val peer = fileRecipient
+        fileRecipient = null
+        if (uri != null && peer != null) lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val (name, size) = checkNotNull(contentResolver.query(uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)).use {
+                    check(it.moveToFirst() && !it.isNull(1))
+                    checkNotNull(it.getString(0)) to it.getLong(1)
+                }
+                controller.sendFile(peer, name, size) { checkNotNull(contentResolver.openInputStream(uri)) }
+            }.onFailure { controller.reportError("Couldn't read this file's name or size.") }
+        }
+    }
     private var afterNetworkPermission: (() -> Unit)? = null
     private val localNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val action = afterNetworkPermission
@@ -26,16 +45,27 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val startup = ViewModelProvider(this)[PhoneConnectViewModel::class.java].startup
+        val viewModel = ViewModelProvider(this)[PhoneConnectViewModel::class.java]
+        val startup = viewModel.startup
         if (startup.isFailure) {
             setContent { StartupFailure(startup.exceptionOrNull()?.message ?: "Device storage is unavailable") }
             return
         }
         controller = startup.getOrThrow()
+        fileRecipient = savedInstanceState?.getString("fileRecipient")
 
         setContent {
-            App(controller, onScanQrCode = ::scanQrCode, ensureLocalNetworkAccess = ::ensureLocalNetworkAccess)
+            App(controller, onScanQrCode = ::scanQrCode, ensureLocalNetworkAccess = ::ensureLocalNetworkAccess,
+                onSendFile = { peer ->
+                    fileRecipient = peer
+                    filePicker.launch("*/*")
+                })
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("fileRecipient", fileRecipient)
     }
 
     private fun ensureLocalNetworkAccess(action: () -> Unit) {

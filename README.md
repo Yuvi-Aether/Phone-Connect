@@ -1,8 +1,7 @@
 # Phone Connect
 
-Kotlin Multiplatform app for Android phones and Windows PCs. Phase 1 provides QR pairing,
-trusted-device management, and an authenticated local LAN control connection.
-Files, clipboard, Wi-Fi Direct, screen mirroring, PC control, and webcam streaming belong to later phases.
+Kotlin Multiplatform app for Android phones and Windows PCs. Phone Connect provides QR pairing,
+trusted-device management, and two-way file transfers over an authenticated local connection.
 
 ## Build and run
 
@@ -53,6 +52,24 @@ tap **Enter PC address instead** on Android and enter the address shown on Windo
 Settings on both apps provide a locally saved System/Light/Dark theme, device name, and trusted devices.
 Updated names reach connected peers on the next heartbeat.
 
+## Send and download files
+
+Update both apps to the Phase 2 build. Once the devices are connected, select **Send file** next to
+the receiving device and choose a file. The receiving device shows the sender, filename,
+and size and asks whether to **Download** or **Decline**. The sender starts streaming only after
+approval. Offers expire after 60 seconds. Keep both apps open until the sender confirms completion.
+The connection checks file-transfer support during authentication. A device running Phase 1 can
+stay connected, and attempts to send it a file show a message to update both apps.
+Both screens show a progress bar, percentage, transferred and total size, current speed, and an
+estimated time remaining. After the bytes arrive, the status changes to **Saving** until the
+receiving device finishes saving the file. Recent results stay visible until the app closes.
+Select **Cancel transfer** on either device while a file is waiting for approval or being
+transferred. Partial downloads are removed and the device connection stays available.
+
+On Windows, received files are saved in `Downloads/Phone Connect` in your user folder. On Android 10
+and later, find them in `Download/Phone Connect` in the Files app. On older Android versions, the
+download message shows the app-specific download folder.
+
 ## Connection troubleshooting
 
 - The app uses TCP **47589** for connections and UDP **47589** for short-code discovery.
@@ -77,7 +94,7 @@ Updated names reach connected peers on the next heartbeat.
 - `shared/commonMain`: shared Compose screens, device/pairing/connection/transfer models, strict QR validation,
   controller interface, and presentation state.
 - `shared/javaMain`: shared Android/JVM TLS sockets, RSA device authentication, persistent identities/trust,
-  QR generation, heartbeat lifecycle, and controller implementation.
+  QR generation, heartbeat lifecycle, consent-gated file streaming, and controller implementation.
 - `shared/jvmMain`: PC self-signed certificate creation, TLS server key setup, and owner-only storage permissions.
 
 The QR contains a random 256-bit one-use token, the public PC certificate fingerprint, endpoint, identity,
@@ -103,7 +120,8 @@ and then uses the same pinned pairing flow as the QR.
 
 Common tests validate QR parsing, expiry, local endpoint restrictions, Unicode identities, and transfer model bounds.
 JVM integration tests use real loopback TLS sockets to check consent, persistence, reconnection, identity updates,
-certificate pinning, wrong tokens, used-code replay, untrusted keys, and revocation. Android host tests run the
+certificate pinning, wrong tokens, used-code replay, untrusted keys, revocation, and file transfer consent
+in both directions. Android host tests run the
 shared common suite plus installation persistence on the Android variant.
 These automated socket tests complement testing between a physical phone and PC.
 

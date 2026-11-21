@@ -38,7 +38,7 @@ data class TrustedDevice(
     val pairedAtEpochMillis: Long,
 )
 
-enum class ConnectionMethod { LocalWifi, WifiDirect }
+enum class ConnectionMethod { LocalWifi }
 enum class ConnectionStatus { Connecting, Connected, Disconnected }
 
 data class ConnectionState(
@@ -48,7 +48,8 @@ data class ConnectionState(
     val detail: String = "",
 )
 
-enum class TransferStatus { Queued, InProgress, Completed, Failed, Cancelled }
+enum class TransferStatus { Queued, InProgress, Saving, Completed, Failed, Cancelled }
+enum class TransferDirection { Sending, Receiving }
 
 data class TransferRequest(val id: String, val recipientId: String, val fileName: String, val sizeBytes: Long) {
     init {
@@ -63,10 +64,24 @@ data class TransferProgress(
     val bytesTransferred: Long = 0,
     val status: TransferStatus = TransferStatus.Queued,
     val error: String? = null,
+    val direction: TransferDirection = TransferDirection.Sending,
+    val peer: DeviceIdentity? = null,
+    val bytesPerSecond: Long = 0,
 ) {
-    init { require(bytesTransferred in 0..request.sizeBytes) }
+    init {
+        require(bytesTransferred in 0..request.sizeBytes)
+        require(bytesPerSecond >= 0)
+    }
+    val remainingSeconds: Long?
+        get() = if (status == TransferStatus.InProgress && bytesPerSecond > 0) {
+            kotlin.math.ceil((request.sizeBytes - bytesTransferred).toDouble() / bytesPerSecond).toLong()
+        } else null
+    val isActive: Boolean
+        get() = status == TransferStatus.Queued || status == TransferStatus.InProgress || status == TransferStatus.Saving
+    val canCancel: Boolean
+        get() = status == TransferStatus.Queued || status == TransferStatus.InProgress
     val fraction: Float
         get() = if (request.sizeBytes == 0L) {
-            if (status == TransferStatus.Completed) 1f else 0f
+            if (status == TransferStatus.Completed || status == TransferStatus.Saving) 1f else 0f
         } else (bytesTransferred.toDouble() / request.sizeBytes).toFloat()
 }

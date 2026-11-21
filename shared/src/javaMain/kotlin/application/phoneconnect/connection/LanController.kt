@@ -17,6 +17,9 @@ import application.phoneconnect.security.publicKey
 import application.phoneconnect.security.randomToken
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.File
+import java.io.InputStream
+import java.io.EOFException
 import java.net.ConnectException
 import java.net.DatagramSocket
 import java.net.Inet4Address
@@ -30,6 +33,8 @@ import java.security.Signature
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Level
+import java.util.logging.Logger
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
@@ -48,14 +53,17 @@ import kotlinx.coroutines.withTimeout
 import kotlin.io.encoding.Base64
 
 private class PairingNoLongerTrusted : Exception()
+private class LegacyProtocolRequired : Exception()
 
-/** A TLS LAN control channel. Feature payloads are deliberately left to later phases. */
+/** Authenticated control and file transfer over the same TLS connection. */
 class LanController(
     private val store: InstallationStore,
     private val serverContext: SSLContext? = null,
     private val serverFingerprint: String? = null,
     private val listenPort: Int = DEFAULT_PORT,
     private val now: () -> Long = System::currentTimeMillis,
+    private val saveDownload: ((File, String) -> String)? = null,
+    private val fileTransferEnabled: Boolean = true,
 ) : PhoneConnectController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutableState = MutableStateFlow(PairingState(store.identity(), store.trustedDevices(), theme = store.theme()))
@@ -65,6 +73,7 @@ class LanController(
     private val findingPc = AtomicBoolean(false)
     private val creatingInvitation = AtomicBoolean(false)
     private val sessions = ConcurrentHashMap<String, SSLSocket>()
+    private val fileSessions = ConcurrentHashMap<SSLSocket, LanFiles>()
     private val sockets = ConcurrentHashMap.newKeySet<SSLSocket>()
     private val workers = Semaphore(8)
     private val invitationLock = Any()
@@ -78,6 +87,9 @@ class LanController(
         scope.launch {
             while (!closed.get()) {
                 delay(1000)
+                listener?.takeIf { it.isBound && !it.isClosed }?.let {
+                    runCatching { refreshAddresses(it.localPort) }
+                }
                 synchronized(invitationLock) {
                     if (invitation?.let { it.payload.expiresAtEpochMillis <= now() } == true) {
                         invitation = null
@@ -95,20 +107,14 @@ class LanController(
             val server = serverContext!!.serverSocketFactory.createServerSocket() as SSLServerSocket
             listener = server
             server.reuseAddress = true
+            server.receiveBufferSize = NETWORK_BUFFER_SIZE
             server.bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), listenPort))
             scope.launch { startDiscovery(server.localPort) }
             if (closed.get()) {
                 server.close()
                 return
             }
-            val addresses = NetworkInterface.getNetworkInterfaces().toList()
-                .filter { it.isUp && !it.isLoopback }
-                .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>()
-                .mapNotNull { address ->
-                    runCatching { LanEndpoint(address.hostAddress!!, server.localPort).host }.getOrNull()
-                }.distinct().sorted()
-            mutableState.update { it.copy(localAddresses = addresses,
-                message = if (addresses.isEmpty()) "Connect this PC to a local Wi-Fi network to pair a phone." else null) }
+            refreshAddresses(server.localPort)
             while (!closed.get()) {
                 val socket = server.accept() as SSLSocket
                 if (!workers.tryAcquire()) {
@@ -129,6 +135,15 @@ class LanController(
         } catch (error: Exception) {
             if (!closed.get()) reportError("LAN listener unavailable: ${error.message}. Check port $listenPort and restart.")
         }
+    }
+
+    private fun refreshAddresses(port: Int) {
+        val addresses = NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>()
+            .mapNotNull { address -> runCatching { LanEndpoint(address.hostAddress!!, port).host }.getOrNull() }
+            .distinct().sorted()
+        mutableState.update { it.copy(localAddresses = addresses) }
     }
 
     private fun startDiscovery(port: Int) {
@@ -239,7 +254,10 @@ class LanController(
         openConnection(device.identity, endpoint, pin, "")
     }
 
-    private fun openConnection(expected: DeviceIdentity, endpoint: LanEndpoint, pin: String, token: String) {
+    private fun openConnection(
+        expected: DeviceIdentity, endpoint: LanEndpoint, pin: String, token: String,
+        protocol: String = if (fileTransferEnabled) FILE_PROTOCOL else PROTOCOL,
+    ) {
         if (closed.get() || !connecting.compareAndSet(false, true)) return
         if (sessions.containsKey(expected.id)) {
             connecting.set(false)
@@ -249,25 +267,32 @@ class LanController(
         connection(expected.id, ConnectionStatus.Connecting, "Connecting over local Wi-Fi…")
         scope.launch {
             var socket: SSLSocket? = null
+            var retryLegacy = false
             try {
                 socket = pinnedContext(pin).socketFactory.createSocket() as SSLSocket
                 sockets.add(socket)
                 socket.configure()
                 socket.connect(InetSocketAddress(endpoint.host, endpoint.port), 8000)
                 socket.startHandshake()
-                val input = DataInputStream(socket.inputStream)
-                val output = DataOutputStream(socket.outputStream)
+                val input = DataInputStream(socket.inputStream.buffered(128 * 1024))
+                val output = DataOutputStream(socket.outputStream.buffered(NETWORK_BUFFER_SIZE))
                 val local = store.identity()
                 val mode = if (token.isEmpty()) "CONNECT" else "PAIR"
-                output.writeUTF(PROTOCOL)
+                output.writeUTF(protocol)
                 output.writeUTF(mode)
                 output.writeDevice(local)
                 output.writeUTF(Base64.Default.encode(store.keys.public.encoded))
                 output.writeUTF(token)
                 output.flush()
-                check(input.readUTF() == "CHALLENGE") { "PC refused this connection. Pair again." }
+                val greeting = try {
+                    input.readUTF()
+                } catch (error: EOFException) {
+                    if (protocol == FILE_PROTOCOL) throw LegacyProtocolRequired()
+                    throw error
+                }
+                check(greeting == "CHALLENGE") { "PC refused this connection. Pair again." }
                 val challenge = input.readBlock(32)
-                output.writeBlock(sign(store.keys, proofData(mode, local, token, challenge)))
+                output.writeBlock(sign(store.keys, proofData(mode, local, token, challenge, protocol)))
                 output.flush()
                 // Desktop consent can take longer than normal network traffic.
                 socket.soTimeout = 65_000
@@ -292,6 +317,7 @@ class LanController(
                     sessions[remote.id] = socket
                 }
                 refreshTrust()
+                val files = if (protocol == FILE_PROTOCOL) attachFiles(socket, output, remote) else null
                 connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local Wi-Fi · TLS 1.2")
                 mutableState.update { it.copy(busy = false, message = "Connected to ${remote.name}") }
                 connecting.set(false)
@@ -317,11 +343,14 @@ class LanController(
                         while (!closed.get() && !socket.isClosed) {
                             val reply = input.readUTF()
                             if (reply == PAIRING_REVOKED) throw PairingNoLongerTrusted()
+                            if (files?.handle(reply, input, transferSender(remote)) == true) continue
                             check(reply == "PONG") { "Invalid connection response" }
                             updateRemoteName(remote.id, input.readUTF())
                         }
                     } finally { heartbeat.cancel() }
                 }
+            } catch (_: LegacyProtocolRequired) {
+                retryLegacy = true
             } catch (_: PairingNoLongerTrusted) {
                 if (!closed.get()) {
                     synchronized(store) {
@@ -336,6 +365,7 @@ class LanController(
                 }
             } catch (error: Exception) {
                 if (!closed.get() && socket?.isClosed != true) {
+                    Logger.getLogger("PhoneConnect").log(Level.WARNING, "Client connection ended", error)
                     val message = when {
                         error is ConnectException || error is SocketTimeoutException ->
                             "Couldn't reach ${expected.name}. Open Phone Connect on the PC and check that both devices are on the same Wi-Fi."
@@ -351,10 +381,12 @@ class LanController(
                     sessions.remove(expected.id, it)
                     sockets.remove(it)
                     runCatching { it.close() }
+                    fileSessions.remove(it)?.close()
                 }
                 connecting.set(false)
                 mutableState.update { it.copy(busy = false) }
                 connection(expected.id, ConnectionStatus.Disconnected, "Disconnected")
+                if (retryLegacy && !closed.get()) openConnection(expected, endpoint, pin, token, PROTOCOL)
             }
         }
     }
@@ -364,9 +396,12 @@ class LanController(
         try {
             socket.configure()
             socket.startHandshake()
-            val input = DataInputStream(socket.inputStream)
-            val output = DataOutputStream(socket.outputStream)
-            require(input.readUTF() == PROTOCOL) { "Unsupported connection protocol" }
+            val input = DataInputStream(socket.inputStream.buffered(128 * 1024))
+            val output = DataOutputStream(socket.outputStream.buffered(NETWORK_BUFFER_SIZE))
+            val protocol = input.readUTF()
+            require(protocol == PROTOCOL || (fileTransferEnabled && protocol == FILE_PROTOCOL)) {
+                "Unsupported connection protocol"
+            }
             val mode = input.readUTF()
             if (mode == LOOKUP_PAIRING_CODE) {
                 val manual = synchronized(invitationLock) {
@@ -398,7 +433,7 @@ class LanController(
             val proof = input.readBlock(512)
             check(Signature.getInstance("SHA256withRSA").run {
                 initVerify(key)
-                update(proofData(mode, remote, token, challenge))
+                update(proofData(mode, remote, token, challenge, protocol))
                 verify(proof)
             }) { "Device authentication failed" }
             if (mode == "CONNECT" && !trustsPhone(remote.id, encodedKey)) {
@@ -448,6 +483,7 @@ class LanController(
                 }
             }
             refreshTrust()
+            val files = if (protocol == FILE_PROTOCOL) attachFiles(socket, output, remote) else null
             connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local Wi-Fi · TLS 1.2")
             while (!closed.get() && !socket.isClosed) {
                 val command = input.readUTF()
@@ -456,12 +492,13 @@ class LanController(
                     refreshTrust()
                     return
                 }
-                require(command == "PING")
-                val name = input.readUTF()
-                if (store.trustedDevices().none { it.identity.id == remote.id }) {
+                if (state.value.trustedDevices.none { it.identity.id == remote.id }) {
                     synchronized(socket) { output.writeRevoked() }
                     return
                 }
+                if (files?.handle(command, input, transferSender(remote)) == true) continue
+                require(command == "PING")
+                val name = input.readUTF()
                 updateRemoteName(remote.id, name)
                 synchronized(socket) {
                     output.writeUTF("PONG")
@@ -471,14 +508,65 @@ class LanController(
             }
         } catch (error: Exception) {
             if (remoteId != null && !closed.get() && !socket.isClosed) {
+                Logger.getLogger("PhoneConnect").log(Level.WARNING, "Server connection ended", error)
                 reportError("Phone disconnected. Reconnect from the phone.")
             }
         } finally {
+            runCatching { socket.close() }
+            fileSessions.remove(socket)?.close()
             remoteId?.let {
                 sessions.remove(it, socket)
                 connection(it, ConnectionStatus.Disconnected, "Disconnected")
             }
         }
+    }
+
+    private fun transferSender(remote: DeviceIdentity): DeviceIdentity =
+        state.value.trustedDevices.firstOrNull { it.identity.id == remote.id }?.identity ?: remote
+
+    private fun attachFiles(socket: SSLSocket, output: DataOutputStream, remote: DeviceIdentity): LanFiles? {
+        val save = saveDownload ?: return null
+        return LanFiles(
+            socket = socket,
+            output = output,
+            directory = store.directory,
+            scope = scope,
+            publish = save,
+            prompt = { offer, show ->
+                mutableState.update { state ->
+                    state.copy(incomingFiles = if (show) state.incomingFiles + offer
+                        else state.incomingFiles.filterNot { it.id == offer.id })
+                }
+            },
+            report = ::reportError,
+            localId = store.id,
+            peer = remote,
+            onProgress = { progress ->
+                mutableState.update { state ->
+                    val updated = if (state.transfers.any { it.request.id == progress.request.id }) {
+                        state.transfers.map { if (it.request.id == progress.request.id) progress else it }
+                    } else state.transfers + progress
+                    val (active, finished) = updated.partition { it.isActive }
+                    state.copy(transfers = finished.takeLast(10) + active)
+                }
+            },
+        ).also { fileSessions[socket] = it }
+    }
+
+    fun sendFile(deviceId: String, name: String, size: Long, open: () -> InputStream) {
+        val files = sessions[deviceId]?.let(fileSessions::get)
+        if (files == null) reportError(if (sessions.containsKey(deviceId))
+            "Update Phone Connect on both devices to send files."
+            else "Connect to the device before sending a file.")
+        else files.send(name, size, open)
+    }
+
+    override fun approveIncomingFile(id: String, approve: Boolean) {
+        scope.launch { fileSessions.values.forEach { it.decide(id, approve) } }
+    }
+
+    override fun cancelTransfer(id: String) {
+        scope.launch { fileSessions.values.forEach { it.cancel(id) } }
     }
 
     private fun trustsPhone(deviceId: String, encodedKey: String): Boolean =
@@ -491,6 +579,7 @@ class LanController(
     }
 
     private fun updateRemoteName(id: String, name: String) {
+        if (state.value.trustedDevices.find { it.identity.id == id }?.identity?.name == name) return
         synchronized(store) {
             val trusted = store.trustedDevices().find { it.identity.id == id } ?: return
             if (trusted.identity.name != name) {

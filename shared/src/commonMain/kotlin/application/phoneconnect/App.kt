@@ -49,6 +49,7 @@ fun App(
     onScanQrCode: () -> Unit = {},
     qrContent: @Composable (String) -> Unit = {},
     ensureLocalNetworkAccess: (() -> Unit) -> Unit = { it() },
+    onSendFile: (String) -> Unit = {},
 ) {
     val state by controller.state.collectAsState()
     val dark = when (state.theme) {
@@ -64,11 +65,16 @@ fun App(
         var manualAddress by remember { mutableStateOf("") }
         var showManual by remember { mutableStateOf(false) }
         var showAddress by remember { mutableStateOf(false) }
+        val scrollState = rememberScrollState()
+        val newestTransferId = state.transfers.lastOrNull()?.request?.id
+        LaunchedEffect(newestTransferId) {
+            if (newestTransferId != null) scrollState.animateScrollTo(0)
+        }
         LaunchedEffect(state.localAddresses) {
             if (host !in state.localAddresses) host = state.localAddresses.firstOrNull().orEmpty()
         }
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeContentPadding()
-            .padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            .padding(24.dp).verticalScroll(scrollState), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Phone Connect", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
             Text(state.device.name, color = MaterialTheme.colorScheme.onBackground)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -76,6 +82,9 @@ fun App(
                 FilterChip(settings, { settings = true }, { Text("Settings") })
             }
             state.message?.let { message -> Card(Modifier.fillMaxWidth()) { Text(message, Modifier.padding(16.dp)) } }
+            state.transfers.asReversed().forEach { transfer ->
+                TransferCard(transfer) { controller.cancelTransfer(transfer.request.id) }
+            }
             if (settings) {
                 Text("Appearance", color = MaterialTheme.colorScheme.onBackground)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -86,7 +95,6 @@ fun App(
                 OutlinedTextField(name, { name = it.take(64) }, label = { Text("Device name") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth())
                 Button({ controller.rename(name) }, enabled = name.isNotBlank()) { Text("Save name") }
-                Text("Connection: Local Wi-Fi. Wi-Fi Direct arrives in Phase 2.", color = MaterialTheme.colorScheme.onBackground)
                 Text("Camera, screen capture, clipboard sharing and PC control are not active.",
                     color = MaterialTheme.colorScheme.onBackground)
             } else {
@@ -159,6 +167,7 @@ fun App(
                         Text("${trusted.identity.platform} · ${trusted.identity.id.take(8)}")
                         Text(connection?.detail ?: "Trusted · Disconnected")
                         if (connection?.status == ConnectionStatus.Connected) {
+                            Button({ onSendFile(trusted.identity.id) }) { Text("Send file") }
                             OutlinedButton({ controller.disconnect(trusted.identity.id) }) { Text("Disconnect") }
                         } else if (state.device.platform == DevicePlatform.Android) {
                             Button({ ensureLocalNetworkAccess { controller.connect(trusted.identity.id) } },
@@ -170,8 +179,15 @@ fun App(
                     }
                 }
             }
-            Text("Phase 1 · Pairing and secure LAN connection", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onBackground)
+        }
+        state.incomingFiles.firstOrNull()?.let { file ->
+            AlertDialog(
+                onDismissRequest = { controller.approveIncomingFile(file.id, false) },
+                title = { Text("Download incoming file?") },
+                text = { Text("${file.sender.name} wants to send you\n${file.name}\n${formatTransferBytes(file.size)}") },
+                confirmButton = { TextButton({ controller.approveIncomingFile(file.id, true) }) { Text("Download") } },
+                dismissButton = { TextButton({ controller.approveIncomingFile(file.id, false) }) { Text("Decline") } },
+            )
         }
         state.pairAgainDevice?.let { pc ->
             AlertDialog(

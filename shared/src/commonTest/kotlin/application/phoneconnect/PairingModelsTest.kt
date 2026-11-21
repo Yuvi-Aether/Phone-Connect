@@ -65,5 +65,19 @@ class PairingModelsTest {
         assertFailsWith<IllegalArgumentException> { file.copy(fileName = "../escape") }
         assertFailsWith<IllegalArgumentException> { file.copy(sizeBytes = -1) }
         assertEquals(1f, TransferProgress(file.copy(sizeBytes = 0), status = TransferStatus.Completed).fraction)
+        assertEquals(1f, TransferProgress(file.copy(sizeBytes = 0), status = TransferStatus.Saving).fraction)
+        assertEquals(null, TransferProgress(file).remainingSeconds)
+        val moving = TransferProgress(file, 1_000_000_000L, TransferStatus.InProgress, bytesPerSecond = 300_000_000)
+        assertEquals(4L, moving.remainingSeconds)
+        assertEquals(null, moving.copy(bytesPerSecond = 0).remainingSeconds)
+        assertEquals(null, moving.copy(status = TransferStatus.Saving).remainingSeconds)
+        assertFailsWith<IllegalArgumentException> { moving.copy(bytesPerSecond = -1) }
+        val large = file.copy(sizeBytes = 8L * 1024 * 1024 * 1024)
+        val halfway = TransferProgress(large, 4L * 1024 * 1024 * 1024,
+            TransferStatus.InProgress, bytesPerSecond = 64L * 1024 * 1024)
+        assertEquals(0.5f, halfway.fraction)
+        assertEquals(64L, halfway.remainingSeconds)
+        val maximum = file.copy(sizeBytes = Long.MAX_VALUE)
+        assertEquals(1f, TransferProgress(maximum, Long.MAX_VALUE, TransferStatus.Completed).fraction)
     }
 }
