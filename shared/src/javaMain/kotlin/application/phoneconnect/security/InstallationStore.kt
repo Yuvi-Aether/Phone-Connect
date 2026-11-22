@@ -73,6 +73,24 @@ class InstallationStore(val directory: File, private val platform: DevicePlatfor
     }
 
     @Synchronized
+    fun autoCopyClipboard(): Boolean = preferences.getProperty("autoCopyClipboard", "true").toBoolean()
+
+    @Synchronized
+    fun setAutoCopyClipboard(enabled: Boolean) {
+        preferences.setProperty("autoCopyClipboard", enabled.toString())
+        write("preferences.properties", preferences)
+    }
+
+    @Synchronized
+    fun syncClipboardToPhone(): Boolean = preferences.getProperty("syncClipboardToPhone", "true").toBoolean()
+
+    @Synchronized
+    fun setSyncClipboardToPhone(enabled: Boolean) {
+        preferences.setProperty("syncClipboardToPhone", enabled.toString())
+        write("preferences.properties", preferences)
+    }
+
+    @Synchronized
     fun trustedDevices(): List<TrustedDevice> {
         val data = read("trusted.properties")
         return data.getProperty("ids", "").split(',').filter(String::isNotEmpty).map { id ->

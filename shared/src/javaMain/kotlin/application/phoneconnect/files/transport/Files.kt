@@ -1,11 +1,11 @@
-package application.phoneconnect.connection
+package application.phoneconnect.files.transport
 
+import application.phoneconnect.files.IncomingFile
+import application.phoneconnect.files.TransferDirection
+import application.phoneconnect.files.TransferProgress
+import application.phoneconnect.files.TransferRequest
+import application.phoneconnect.files.TransferStatus
 import application.phoneconnect.model.DeviceIdentity
-import application.phoneconnect.model.TransferDirection
-import application.phoneconnect.model.TransferProgress
-import application.phoneconnect.model.TransferRequest
-import application.phoneconnect.model.TransferStatus
-import application.phoneconnect.pairing.IncomingFile
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -27,7 +27,7 @@ private const val FLUSH_NANOS = 25_000_000L
 
 private class TransferCancelled : Exception()
 
-internal class LanFiles(
+internal class Files(
     val socket: Socket,
     private val output: DataOutputStream,
     private val directory: File,

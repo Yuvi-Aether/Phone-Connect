@@ -3,9 +3,9 @@ package application.phoneconnect
 import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
 import application.phoneconnect.model.LanEndpoint
-import application.phoneconnect.model.TransferProgress
-import application.phoneconnect.model.TransferRequest
-import application.phoneconnect.model.TransferStatus
+import application.phoneconnect.files.TransferProgress
+import application.phoneconnect.files.TransferRequest
+import application.phoneconnect.files.TransferStatus
 import application.phoneconnect.pairing.PairingPayload
 import kotlin.test.Test
 import kotlin.test.assertEquals

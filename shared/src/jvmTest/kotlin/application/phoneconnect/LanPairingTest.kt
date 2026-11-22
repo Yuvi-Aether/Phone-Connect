@@ -1,11 +1,14 @@
 package application.phoneconnect
 
-import application.phoneconnect.connection.LanController
+import application.phoneconnect.clipboard.MAX_CLIPBOARD_BYTES
+import application.phoneconnect.connection.Controller
+import application.phoneconnect.connection.desktopCertificate
+import application.phoneconnect.connection.desktopTlsContext
 import application.phoneconnect.connection.findPairingEndpoints
 import application.phoneconnect.model.ConnectionStatus
 import application.phoneconnect.model.DevicePlatform
-import application.phoneconnect.model.TransferDirection
-import application.phoneconnect.model.TransferStatus
+import application.phoneconnect.files.TransferDirection
+import application.phoneconnect.files.TransferStatus
 import application.phoneconnect.pairing.PairingPayload
 import application.phoneconnect.pairing.ThemePreference
 import application.phoneconnect.security.InstallationStore
@@ -28,16 +31,22 @@ class LanPairingTest {
     private class Devices(
         pcFiles: Boolean = true,
         phoneFiles: Boolean = true,
+        pcClipboard: Boolean = true,
+        phoneClipboard: Boolean = true,
+        pcCopyReceivedClipboard: ((String) -> Unit)? = null,
+        phoneCopyReceivedClipboard: ((String) -> Unit)? = null,
         private val beforeSave: () -> Unit = {},
     ) : AutoCloseable {
         val directory = Files.createTempDirectory("phone-connect-test").toFile()
         val pcStore = InstallationStore(File(directory, "pc"), DevicePlatform.Windows, "Test PC")
         val phoneStore = InstallationStore(File(directory, "phone"), DevicePlatform.Android, "Test phone")
         val certificate = desktopCertificate(pcStore)
-        val pc = LanController(pcStore, desktopTlsContext(pcStore, certificate), fingerprint(certificate.encoded), 0,
-            saveDownload = { file, name -> save(file, "pc-$name") }, fileTransferEnabled = pcFiles)
-        var phone = LanController(phoneStore, saveDownload = { file, name -> save(file, "phone-$name") },
-            fileTransferEnabled = phoneFiles)
+        val pc = Controller(pcStore, desktopTlsContext(pcStore, certificate), fingerprint(certificate.encoded), 0,
+            saveDownload = { file, name -> save(file, "pc-$name") }, fileTransferEnabled = pcFiles,
+            clipboardEnabled = pcClipboard, copyReceivedClipboard = pcCopyReceivedClipboard)
+        var phone = Controller(phoneStore, saveDownload = { file, name -> save(file, "phone-$name") },
+            fileTransferEnabled = phoneFiles, clipboardEnabled = phoneClipboard,
+            copyReceivedClipboard = phoneCopyReceivedClipboard)
 
         private fun save(file: File, name: String): String {
             beforeSave()
@@ -46,8 +55,14 @@ class LanPairingTest {
         }
 
         fun invitation(): PairingPayload {
+            var requested = pc.state.value.offer != null
             await {
-                if (pc.state.value.offer == null) pc.createPairingCode("127.0.0.1")
+                if (!requested) {
+                    // Retry only while the listener starts. Reissuing an accepted request replaces its token.
+                    pc.reportError("Preparing pairing code")
+                    pc.createPairingCode("127.0.0.1")
+                    requested = pc.state.value.message != "LAN listener is not ready"
+                }
                 pc.state.value.offer != null
             }
             return requireNotNull(pc.state.value.offer)
@@ -72,6 +87,223 @@ class LanPairingTest {
             pc.close()
             // All test files live under this newly created temporary directory.
             directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun clipboardTextTravelsBothWaysAndDismissKeepsNewerContent() {
+        Devices().use { devices ->
+            devices.pair()
+            assertTrue(devices.phoneStore.id in devices.pc.state.value.clipboardPeers)
+            assertTrue(devices.pcStore.id in devices.phone.state.value.clipboardPeers)
+            val text = "  Hello 世界 👋🏽\r\nSecond line\twith spaces  "
+            devices.pc.sendClipboard(devices.phoneStore.id, text)
+            await { devices.phone.state.value.receivedClipboard?.text == text &&
+                devices.pc.state.value.clipboardSending.isEmpty() }
+            val first = requireNotNull(devices.phone.state.value.receivedClipboard)
+            assertEquals(devices.pcStore.id, first.sender.id)
+            assertEquals("Clipboard sent to Test phone.", devices.pc.state.value.message)
+            assertEquals(null, devices.pc.state.value.receivedClipboard)
+            devices.phone.dismissClipboard("stale")
+            assertEquals(first, devices.phone.state.value.receivedClipboard)
+            devices.phone.sendClipboard(devices.pcStore.id, "Phone clipboard\nनमस्ते")
+            await { devices.pc.state.value.receivedClipboard?.text == "Phone clipboard\nनमस्ते" }
+            devices.pc.sendClipboard(devices.phoneStore.id, "New clipboard")
+            await { devices.phone.state.value.receivedClipboard?.text == "New clipboard" }
+            devices.phone.dismissClipboard(first.id)
+            assertEquals("New clipboard", devices.phone.state.value.receivedClipboard?.text)
+            devices.phone.dismissClipboard(requireNotNull(devices.phone.state.value.receivedClipboard).id)
+            assertEquals(null, devices.phone.state.value.receivedClipboard)
+        }
+    }
+
+    @Test
+    fun automaticClipboardCopyRunsOnceForNewReceiptsAndRespectsSavedPreference() {
+        val pcCopies = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val phoneCopies = java.util.concurrent.CopyOnWriteArrayList<String>()
+        Devices(pcCopyReceivedClipboard = { pcCopies.add(it) },
+            phoneCopyReceivedClipboard = { phoneCopies.add(it) }).use { devices ->
+            devices.pair()
+            assertTrue(devices.pc.state.value.autoCopyClipboard)
+            assertTrue(devices.pc.state.value.syncClipboardToPhone)
+            devices.pc.setSyncClipboardToPhone(false)
+            assertFalse(devices.pc.state.value.syncClipboardToPhone)
+            assertFalse(InstallationStore(devices.pcStore.directory, DevicePlatform.Windows, "Ignored").syncClipboardToPhone())
+            devices.pc.setSyncClipboardToPhone(true)
+            assertTrue(devices.phone.state.value.autoCopyClipboard)
+            val text = "Automatically ready to paste\n世界 👋"
+            devices.pc.sendClipboard(devices.phoneStore.id, text)
+            await { phoneCopies.size == 1 && devices.pc.state.value.clipboardSending.isEmpty() }
+            assertEquals(listOf(text), phoneCopies.toList())
+            assertTrue(pcCopies.isEmpty(), "Automatically copying a receipt must not echo it back")
+            assertEquals(text, devices.phone.state.value.clipboardHistory.single().text)
+            assertEquals("Clipboard from Test PC is ready to paste.", devices.phone.state.value.message)
+
+            devices.phone.clearClipboardHistory()
+            devices.phone.setAutoCopyClipboard(false)
+            devices.phone.setAutoCopyClipboard(true)
+            assertEquals(listOf(text), phoneCopies.toList(), "History and setting changes must not replay a receipt")
+            devices.phone.sendClipboard(devices.pcStore.id, "Phone to PC")
+            await { pcCopies.size == 1 && devices.phone.state.value.clipboardSending.isEmpty() }
+            assertEquals(listOf("Phone to PC"), pcCopies.toList())
+
+            devices.pc.setAutoCopyClipboard(false)
+            devices.phone.sendClipboard(devices.pcStore.id, "History only")
+            await { devices.pc.state.value.receivedClipboard?.text == "History only" &&
+                devices.phone.state.value.clipboardSending.isEmpty() }
+            assertEquals(listOf("Phone to PC"), pcCopies.toList())
+            val restored = InstallationStore(devices.pcStore.directory, DevicePlatform.Windows, "Ignored")
+            assertFalse(restored.autoCopyClipboard())
+            devices.pc.setAutoCopyClipboard(true)
+            assertEquals(listOf("Phone to PC"), pcCopies.toList())
+            devices.phone.sendClipboard(devices.pcStore.id, "Enabled again")
+            await { pcCopies.size == 2 }
+            assertEquals(listOf("Phone to PC", "Enabled again"), pcCopies.toList())
+        }
+    }
+
+    @Test
+    fun automaticClipboardCopyFailureKeepsHistoryAndConnectionAvailable() {
+        Devices(phoneCopyReceivedClipboard = { throw IllegalStateException("Clipboard busy") }).use { devices ->
+            devices.pair()
+            devices.pc.sendClipboard(devices.phoneStore.id, "Keep this in history")
+            await { devices.pc.state.value.clipboardSending.isEmpty() &&
+                devices.phone.state.value.message ==
+                    "Received clipboard text. Automatic copy failed; use Copy in clipboard history." }
+            assertEquals("Clipboard sent to Test phone.", devices.pc.state.value.message)
+            assertEquals("Keep this in history", devices.phone.state.value.clipboardHistory.single().text)
+            assertTrue(connected(devices.pc) && connected(devices.phone))
+            devices.phone.setAutoCopyClipboard(false)
+            devices.pc.sendClipboard(devices.phoneStore.id, "Still receiving")
+            await { devices.phone.state.value.receivedClipboard?.text == "Still receiving" }
+            assertEquals(2, devices.phone.state.value.clipboardHistory.size)
+        }
+    }
+
+    @Test
+    fun clipboardHistoryRetainsFiveNewestOnEachDeviceAndCanBeRemovedOrCleared() {
+        Devices().use { devices ->
+            devices.pair()
+            for (number in 1..7) {
+                devices.pc.sendClipboard(devices.phoneStore.id, "PC clipboard $number\n世界")
+                devices.phone.sendClipboard(devices.pcStore.id, "Phone clipboard $number\nनमस्ते")
+                await {
+                    devices.phone.state.value.receivedClipboard?.text == "PC clipboard $number\n世界" &&
+                        devices.pc.state.value.receivedClipboard?.text == "Phone clipboard $number\nनमस्ते" &&
+                        devices.pc.state.value.clipboardSending.isEmpty() &&
+                        devices.phone.state.value.clipboardSending.isEmpty()
+                }
+            }
+            val phoneHistory = devices.phone.state.value.clipboardHistory
+            val pcHistory = devices.pc.state.value.clipboardHistory
+            assertEquals((7 downTo 3).map { "PC clipboard $it\n世界" }, phoneHistory.map { it.text })
+            assertEquals((7 downTo 3).map { "Phone clipboard $it\nनमस्ते" }, pcHistory.map { it.text })
+            assertTrue(phoneHistory.all { it.sender.id == devices.pcStore.id })
+            assertTrue(pcHistory.all { it.sender.id == devices.phoneStore.id })
+
+            devices.phone.dismissClipboard(phoneHistory[2].id)
+            assertEquals(listOf(7, 6, 4, 3).map { "PC clipboard $it\n世界" },
+                devices.phone.state.value.clipboardHistory.map { it.text })
+            devices.phone.dismissClipboard("stale")
+            assertEquals(4, devices.phone.state.value.clipboardHistory.size)
+            devices.phone.clearClipboardHistory()
+            assertTrue(devices.phone.state.value.clipboardHistory.isEmpty())
+            assertEquals(null, devices.phone.state.value.receivedClipboard)
+            assertEquals(pcHistory, devices.pc.state.value.clipboardHistory)
+
+            devices.pc.sendClipboard(devices.phoneStore.id, "After clearing")
+            await { devices.phone.state.value.receivedClipboard?.text == "After clearing" }
+            assertEquals(1, devices.phone.state.value.clipboardHistory.size)
+            devices.pc.clearClipboardHistory()
+            assertTrue(devices.pc.state.value.clipboardHistory.isEmpty())
+            assertEquals("After clearing", devices.phone.state.value.receivedClipboard?.text)
+        }
+    }
+
+    @Test
+    fun clipboardRejectsInvalidTextAndAcceptsMaximumPayload() {
+        Devices().use { devices ->
+            devices.pair()
+            devices.pc.sendClipboard(devices.phoneStore.id, "")
+            assertEquals("The clipboard contains no text.", devices.pc.state.value.message)
+            devices.pc.sendClipboard(devices.phoneStore.id, "x".repeat(MAX_CLIPBOARD_BYTES + 1))
+            assertEquals("Clipboard text must be at most 1 MiB.", devices.pc.state.value.message)
+            devices.pc.sendClipboard(devices.phoneStore.id, "世".repeat(MAX_CLIPBOARD_BYTES / 3 + 1))
+            assertEquals("Clipboard text must be at most 1 MiB.", devices.pc.state.value.message)
+            devices.pc.sendClipboard(devices.phoneStore.id, "\uD800")
+            assertEquals("Clipboard text contains unsupported characters.", devices.pc.state.value.message)
+            assertEquals(null, devices.phone.state.value.receivedClipboard)
+            assertTrue(devices.pc.state.value.clipboardSending.isEmpty())
+            val maximum = "x".repeat(MAX_CLIPBOARD_BYTES)
+            devices.pc.sendClipboard(devices.phoneStore.id, maximum)
+            await { devices.phone.state.value.receivedClipboard?.text == maximum &&
+                devices.pc.state.value.clipboardSending.isEmpty() }
+            assertTrue(connected(devices.pc) && connected(devices.phone))
+        }
+    }
+
+    @Test
+    fun clipboardCapabilitySurvivesReconnectAndClearsOnDisconnect() {
+        Devices().use { devices ->
+            devices.pair()
+            devices.phone.disconnect(devices.pcStore.id)
+            await { !connected(devices.phone) && !connected(devices.pc) &&
+                devices.phone.state.value.clipboardPeers.isEmpty() && devices.pc.state.value.clipboardPeers.isEmpty() }
+            devices.phone.connect(devices.pcStore.id)
+            await { connected(devices.pc) && connected(devices.phone) &&
+                devices.pcStore.id in devices.phone.state.value.clipboardPeers }
+            devices.phone.sendClipboard(devices.pcStore.id, "After reconnect")
+            await { devices.pc.state.value.receivedClipboard?.text == "After reconnect" }
+            devices.pc.revoke(devices.phoneStore.id)
+            await { devices.pc.state.value.clipboardPeers.isEmpty() && devices.phone.state.value.clipboardPeers.isEmpty() }
+        }
+    }
+
+    @Test
+    fun phaseTwoPeersKeepFileSharingAndShowClipboardUpdateMessage() {
+        for (oldPc in listOf(true, false)) {
+            Devices(pcClipboard = !oldPc, phoneClipboard = oldPc).use { devices ->
+                devices.pair()
+                assertTrue(devices.pc.state.value.clipboardPeers.isEmpty())
+                assertTrue(devices.phone.state.value.clipboardPeers.isEmpty())
+                val current = if (oldPc) devices.phone else devices.pc
+                val peer = if (oldPc) devices.pcStore.id else devices.phoneStore.id
+                current.sendClipboard(peer, "Unsupported")
+                assertEquals("Update Phone Connect on both devices to share clipboard text.", current.state.value.message)
+                assertEquals(null, devices.pc.state.value.receivedClipboard)
+                assertEquals(null, devices.phone.state.value.receivedClipboard)
+                devices.pc.sendFile(devices.phoneStore.id, "legacy.bin", 0) { ByteArray(0).inputStream() }
+                await { devices.phone.state.value.incomingFiles.isNotEmpty() }
+                devices.phone.approveIncomingFile(devices.phone.state.value.incomingFiles.single().id, true)
+                await { devices.pc.state.value.message == "Sent legacy.bin." }
+                assertTrue(connected(devices.pc) && connected(devices.phone))
+            }
+        }
+    }
+
+    @Test
+    fun clipboardAndFileFramesCanShareTheConnection() {
+        Devices().use { devices ->
+            devices.pair()
+            val payload = ByteArray(2 * 1024 * 1024) { it.toByte() }
+            devices.pc.sendFile(devices.phoneStore.id, "concurrent.bin", payload.size.toLong()) {
+                object : java.io.ByteArrayInputStream(payload) {
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        Thread.sleep(15)
+                        return super.read(buffer, offset, minOf(length, 16 * 1024))
+                    }
+                }
+            }
+            await { devices.phone.state.value.incomingFiles.isNotEmpty() }
+            devices.phone.approveIncomingFile(devices.phone.state.value.incomingFiles.single().id, true)
+            await { devices.phone.state.value.transfers.single().bytesTransferred > 0 }
+            devices.phone.sendClipboard(devices.pcStore.id, "Phone clipboard during file")
+            devices.pc.sendClipboard(devices.phoneStore.id, "PC clipboard during file")
+            await { devices.pc.state.value.receivedClipboard?.text == "Phone clipboard during file" &&
+                devices.phone.state.value.receivedClipboard?.text == "PC clipboard during file" &&
+                devices.pc.state.value.transfers.single().status == TransferStatus.Completed }
+            assertTrue(payload.contentEquals(File(devices.directory, "phone-concurrent.bin").readBytes()))
+            assertTrue(connected(devices.pc) && connected(devices.phone))
         }
     }
 
@@ -405,7 +637,7 @@ class LanPairingTest {
         Devices().use { devices ->
             devices.pair()
             val payload = ByteArray(32 * 1024 * 1024 + 17) { (it * 31).toByte() }
-            fun transfer(sender: LanController, receiver: LanController, peer: String, prefix: String) {
+            fun transfer(sender: Controller, receiver: Controller, peer: String, prefix: String) {
                 val started = System.nanoTime()
                 sender.sendFile(peer, "bulk.bin", payload.size.toLong(), payload::inputStream)
                 await { receiver.state.value.incomingFiles.isNotEmpty() }
@@ -486,7 +718,7 @@ class LanPairingTest {
             assertTrue(endpoints.contains(offer.endpoint), "An active invitation is discoverable via UDP")
 
             devices.phone.close()
-            devices.phone = LanController(devices.phoneStore, listenPort = offer.endpoint.port)
+            devices.phone = Controller(devices.phoneStore, listenPort = offer.endpoint.port)
             val wrong = if (code.startsWith('0')) "1" else "0"
             devices.phone.findPcByCode(wrong + code.drop(1), offer.endpoint.host)
             await { !devices.phone.state.value.findingPc }
@@ -531,7 +763,7 @@ class LanPairingTest {
             assertEquals(devices.phoneStore.id, restored.id)
             assertEquals(ThemePreference.Dark, restored.theme())
             assertEquals(devices.phoneStore.keys.public, restored.keys.public)
-            devices.phone = LanController(restored)
+            devices.phone = Controller(restored)
             devices.phone.connect(pcId)
             await { connected(devices.pc) && connected(devices.phone) }
             assertEquals(null, devices.pc.state.value.incomingDevice, "Reconnect does not prompt for pairing")
@@ -614,7 +846,7 @@ class LanPairingTest {
             await { devices.pc.state.value.trustedDevices.isEmpty() }
             assertTrue(devices.phoneStore.trustedDevices().isNotEmpty())
 
-            devices.phone = LanController(devices.phoneStore)
+            devices.phone = Controller(devices.phoneStore)
             devices.phone.connect(devices.pcStore.id)
             await { !devices.phone.state.value.busy }
             assertEquals(devices.pcStore.identity(), devices.phone.state.value.pairAgainDevice)
@@ -665,7 +897,7 @@ class LanPairingTest {
             val identity = java.util.Properties().apply { identityFile.inputStream().use(::load) }
             identity.setProperty("id", devices.phoneStore.id)
             identityFile.outputStream().use { identity.store(it, "Spoofed public identity for negative test") }
-            devices.phone = LanController(InstallationStore(impostor.directory, DevicePlatform.Android, "Ignored"))
+            devices.phone = Controller(InstallationStore(impostor.directory, DevicePlatform.Android, "Ignored"))
             devices.phone.connect(devices.pcStore.id)
             await { !devices.phone.state.value.busy }
             assertFalse(connected(devices.phone))
@@ -692,7 +924,7 @@ class LanPairingTest {
     }
 
     companion object {
-        private fun connected(controller: LanController) = controller.state.value.connections.any { it.status == ConnectionStatus.Connected }
+        private fun connected(controller: Controller) = controller.state.value.connections.any { it.status == ConnectionStatus.Connected }
         private fun await(condition: () -> Boolean) = runBlocking {
             withTimeout(12_000) { while (!condition()) delay(20) }
         }

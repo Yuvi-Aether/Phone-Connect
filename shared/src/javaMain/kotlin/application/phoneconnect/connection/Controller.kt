@@ -1,5 +1,8 @@
 package application.phoneconnect.connection
 
+import application.phoneconnect.clipboard.CLIPBOARD_HISTORY_LIMIT
+import application.phoneconnect.clipboard.transport.Clipboard
+import application.phoneconnect.files.transport.Files
 import application.phoneconnect.model.ConnectionState
 import application.phoneconnect.model.ConnectionStatus
 import application.phoneconnect.model.DeviceIdentity
@@ -55,8 +58,8 @@ import kotlin.io.encoding.Base64
 private class PairingNoLongerTrusted : Exception()
 private class LegacyProtocolRequired : Exception()
 
-/** Authenticated control and file transfer over the same TLS connection. */
-class LanController(
+/** Authenticated control, file transfer, and user-initiated clipboard sharing over TLS. */
+class Controller(
     private val store: InstallationStore,
     private val serverContext: SSLContext? = null,
     private val serverFingerprint: String? = null,
@@ -64,19 +67,25 @@ class LanController(
     private val now: () -> Long = System::currentTimeMillis,
     private val saveDownload: ((File, String) -> String)? = null,
     private val fileTransferEnabled: Boolean = true,
+    private val clipboardEnabled: Boolean = true,
+    private val copyReceivedClipboard: ((String) -> Unit)? = null,
 ) : PhoneConnectController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mutableState = MutableStateFlow(PairingState(store.identity(), store.trustedDevices(), theme = store.theme()))
+    private val mutableState = MutableStateFlow(PairingState(store.identity(), store.trustedDevices(),
+        theme = store.theme(), autoCopyClipboard = store.autoCopyClipboard(),
+        syncClipboardToPhone = store.syncClipboardToPhone()))
     override val state = mutableState.asStateFlow()
     private val closed = AtomicBoolean(false)
     private val connecting = AtomicBoolean(false)
     private val findingPc = AtomicBoolean(false)
     private val creatingInvitation = AtomicBoolean(false)
     private val sessions = ConcurrentHashMap<String, SSLSocket>()
-    private val fileSessions = ConcurrentHashMap<SSLSocket, LanFiles>()
+    private val fileSessions = ConcurrentHashMap<SSLSocket, Files>()
+    private val clipboardSessions = ConcurrentHashMap<SSLSocket, Clipboard>()
     private val sockets = ConcurrentHashMap.newKeySet<SSLSocket>()
     private val workers = Semaphore(8)
     private val invitationLock = Any()
+    private val clipboardReceiptLock = Any()
     private var invitation: ManualInvitation? = null
     private var approval: CompletableDeferred<Boolean>? = null
     @Volatile private var listener: SSLServerSocket? = null
@@ -256,7 +265,11 @@ class LanController(
 
     private fun openConnection(
         expected: DeviceIdentity, endpoint: LanEndpoint, pin: String, token: String,
-        protocol: String = if (fileTransferEnabled) FILE_PROTOCOL else PROTOCOL,
+        protocol: String = when {
+            fileTransferEnabled && clipboardEnabled -> CLIPBOARD_PROTOCOL
+            fileTransferEnabled -> FILE_PROTOCOL
+            else -> PROTOCOL
+        },
     ) {
         if (closed.get() || !connecting.compareAndSet(false, true)) return
         if (sessions.containsKey(expected.id)) {
@@ -287,7 +300,7 @@ class LanController(
                 val greeting = try {
                     input.readUTF()
                 } catch (error: EOFException) {
-                    if (protocol == FILE_PROTOCOL) throw LegacyProtocolRequired()
+                    if (protocol != PROTOCOL) throw LegacyProtocolRequired()
                     throw error
                 }
                 check(greeting == "CHALLENGE") { "PC refused this connection. Pair again." }
@@ -317,7 +330,8 @@ class LanController(
                     sessions[remote.id] = socket
                 }
                 refreshTrust()
-                val files = if (protocol == FILE_PROTOCOL) attachFiles(socket, output, remote) else null
+                val files = if (protocol != PROTOCOL) attachFiles(socket, output, remote) else null
+                val clipboard = if (protocol == CLIPBOARD_PROTOCOL) attachClipboard(socket, output, remote) else null
                 connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local Wi-Fi · TLS 1.2")
                 mutableState.update { it.copy(busy = false, message = "Connected to ${remote.name}") }
                 connecting.set(false)
@@ -344,6 +358,7 @@ class LanController(
                             val reply = input.readUTF()
                             if (reply == PAIRING_REVOKED) throw PairingNoLongerTrusted()
                             if (files?.handle(reply, input, transferSender(remote)) == true) continue
+                            if (clipboard?.handle(reply, input, transferSender(remote)) == true) continue
                             check(reply == "PONG") { "Invalid connection response" }
                             updateRemoteName(remote.id, input.readUTF())
                         }
@@ -382,11 +397,17 @@ class LanController(
                     sockets.remove(it)
                     runCatching { it.close() }
                     fileSessions.remove(it)?.close()
+                    clipboardSessions.remove(it)?.close()
+                    refreshClipboardState()
                 }
                 connecting.set(false)
-                mutableState.update { it.copy(busy = false) }
-                connection(expected.id, ConnectionStatus.Disconnected, "Disconnected")
-                if (retryLegacy && !closed.get()) openConnection(expected, endpoint, pin, token, PROTOCOL)
+                if (retryLegacy && !closed.get()) {
+                    val fallback = if (protocol == CLIPBOARD_PROTOCOL) FILE_PROTOCOL else PROTOCOL
+                    openConnection(expected, endpoint, pin, token, fallback)
+                } else {
+                    mutableState.update { it.copy(busy = false) }
+                    connection(expected.id, ConnectionStatus.Disconnected, "Disconnected")
+                }
             }
         }
     }
@@ -399,7 +420,8 @@ class LanController(
             val input = DataInputStream(socket.inputStream.buffered(128 * 1024))
             val output = DataOutputStream(socket.outputStream.buffered(NETWORK_BUFFER_SIZE))
             val protocol = input.readUTF()
-            require(protocol == PROTOCOL || (fileTransferEnabled && protocol == FILE_PROTOCOL)) {
+            require(protocol == PROTOCOL || (fileTransferEnabled && protocol == FILE_PROTOCOL) ||
+                (fileTransferEnabled && clipboardEnabled && protocol == CLIPBOARD_PROTOCOL)) {
                 "Unsupported connection protocol"
             }
             val mode = input.readUTF()
@@ -483,7 +505,8 @@ class LanController(
                 }
             }
             refreshTrust()
-            val files = if (protocol == FILE_PROTOCOL) attachFiles(socket, output, remote) else null
+            val files = if (protocol != PROTOCOL) attachFiles(socket, output, remote) else null
+            val clipboard = if (protocol == CLIPBOARD_PROTOCOL) attachClipboard(socket, output, remote) else null
             connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local Wi-Fi · TLS 1.2")
             while (!closed.get() && !socket.isClosed) {
                 val command = input.readUTF()
@@ -497,6 +520,7 @@ class LanController(
                     return
                 }
                 if (files?.handle(command, input, transferSender(remote)) == true) continue
+                if (clipboard?.handle(command, input, transferSender(remote)) == true) continue
                 require(command == "PING")
                 val name = input.readUTF()
                 updateRemoteName(remote.id, name)
@@ -514,6 +538,8 @@ class LanController(
         } finally {
             runCatching { socket.close() }
             fileSessions.remove(socket)?.close()
+            clipboardSessions.remove(socket)?.close()
+            refreshClipboardState()
             remoteId?.let {
                 sessions.remove(it, socket)
                 connection(it, ConnectionStatus.Disconnected, "Disconnected")
@@ -524,9 +550,77 @@ class LanController(
     private fun transferSender(remote: DeviceIdentity): DeviceIdentity =
         state.value.trustedDevices.firstOrNull { it.identity.id == remote.id }?.identity ?: remote
 
-    private fun attachFiles(socket: SSLSocket, output: DataOutputStream, remote: DeviceIdentity): LanFiles? {
+    private fun attachClipboard(socket: SSLSocket, output: DataOutputStream, remote: DeviceIdentity): Clipboard {
+        val clipboard = Clipboard(socket, output, scope, remote, { received ->
+            // Serialize receipts across peers so the clipboard matches the newest history item.
+            synchronized(clipboardReceiptLock) {
+                mutableState.update { state ->
+                    state.copy(clipboardHistory = (listOf(received) +
+                        state.clipboardHistory.filterNot { it.id == received.id }).take(CLIPBOARD_HISTORY_LIMIT))
+                }
+                if (state.value.autoCopyClipboard && copyReceivedClipboard != null) {
+                    try {
+                        copyReceivedClipboard.invoke(received.text)
+                        reportError("Clipboard from ${received.sender.name} is ready to paste.")
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        reportError("Received clipboard text. Automatic copy failed; use Copy in clipboard history.")
+                    }
+                }
+            }
+        }, ::refreshClipboardState, ::reportError)
+        clipboardSessions[socket] = clipboard
+        refreshClipboardState()
+        return clipboard
+    }
+
+    private fun refreshClipboardState() {
+        mutableState.update { state ->
+            val active = sessions.mapNotNull { (id, socket) -> clipboardSessions[socket]?.let { id to it } }
+            state.copy(
+                clipboardPeers = active.map { (id, _) -> id }.toSet(),
+                clipboardSending = active.filter { (_, clipboard) -> clipboard.isSending }.map { (id, _) -> id }.toSet(),
+            )
+        }
+    }
+
+    override fun sendClipboard(deviceId: String, text: String): Boolean {
+        val clipboard = sessions[deviceId]?.let(clipboardSessions::get)
+        if (clipboard == null) reportError(if (sessions.containsKey(deviceId))
+            "Update Phone Connect on both devices to share clipboard text."
+            else "Connect to the device before sending the clipboard.")
+        else return clipboard.send(text)
+        return false
+    }
+
+    override fun dismissClipboard(id: String) {
+        mutableState.update { state ->
+            state.copy(clipboardHistory = state.clipboardHistory.filterNot { it.id == id })
+        }
+    }
+
+    override fun clearClipboardHistory() {
+        mutableState.update { it.copy(clipboardHistory = emptyList()) }
+    }
+
+    override fun setAutoCopyClipboard(enabled: Boolean) {
+        runCatching {
+            store.setAutoCopyClipboard(enabled)
+            mutableState.update { it.copy(autoCopyClipboard = enabled) }
+        }.onFailure { reportError("Couldn't save clipboard settings.") }
+    }
+
+    override fun setSyncClipboardToPhone(enabled: Boolean) {
+        runCatching {
+            store.setSyncClipboardToPhone(enabled)
+            mutableState.update { it.copy(syncClipboardToPhone = enabled) }
+        }.onFailure { reportError("Couldn't save clipboard sync settings.") }
+    }
+
+    private fun attachFiles(socket: SSLSocket, output: DataOutputStream, remote: DeviceIdentity): Files? {
         val save = saveDownload ?: return null
-        return LanFiles(
+        return Files(
             socket = socket,
             output = output,
             directory = store.directory,

@@ -19,6 +19,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -31,9 +32,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import application.phoneconnect.clipboard.ClipboardHistory
+import application.phoneconnect.files.TransferCard
+import application.phoneconnect.files.formatTransferBytes
 import application.phoneconnect.model.ConnectionStatus
 import application.phoneconnect.model.DevicePlatform
 import application.phoneconnect.pairing.PhoneConnectController
@@ -50,6 +57,8 @@ fun App(
     qrContent: @Composable (String) -> Unit = {},
     ensureLocalNetworkAccess: (() -> Unit) -> Unit = { it() },
     onSendFile: (String) -> Unit = {},
+    onSendClipboard: (String) -> Unit = {},
+    onCopyClipboard: (String) -> Unit = {},
 ) {
     val state by controller.state.collectAsState()
     val dark = when (state.theme) {
@@ -70,6 +79,9 @@ fun App(
         LaunchedEffect(newestTransferId) {
             if (newestTransferId != null) scrollState.animateScrollTo(0)
         }
+        LaunchedEffect(state.receivedClipboard?.id) {
+            if (state.receivedClipboard != null) scrollState.animateScrollTo(0)
+        }
         LaunchedEffect(state.localAddresses) {
             if (host !in state.localAddresses) host = state.localAddresses.firstOrNull().orEmpty()
         }
@@ -82,6 +94,8 @@ fun App(
                 FilterChip(settings, { settings = true }, { Text("Settings") })
             }
             state.message?.let { message -> Card(Modifier.fillMaxWidth()) { Text(message, Modifier.padding(16.dp)) } }
+            ClipboardHistory(state.clipboardHistory, onCopyClipboard,
+                controller::dismissClipboard, controller::clearClipboardHistory)
             state.transfers.asReversed().forEach { transfer ->
                 TransferCard(transfer) { controller.cancelTransfer(transfer.request.id) }
             }
@@ -95,7 +109,35 @@ fun App(
                 OutlinedTextField(name, { name = it.take(64) }, label = { Text("Device name") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth())
                 Button({ controller.rename(name) }, enabled = name.isNotBlank()) { Text("Save name") }
-                Text("Camera, screen capture, clipboard sharing and PC control are not active.",
+                Text(if (state.device.platform == DevicePlatform.Windows)
+                    "Copy text on this PC to sync it to connected phones. Phone Connect can stay minimized."
+                    else "To send text from this phone, open Phone Connect and tap Send clipboard.",
+                    color = MaterialTheme.colorScheme.onBackground)
+                if (state.device.platform == DevicePlatform.Windows) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Sync PC clipboard to phone", Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.onBackground)
+                        Switch(state.syncClipboardToPhone, controller::setSyncClipboardToPhone,
+                            Modifier.semantics { contentDescription = "Sync PC clipboard to phone" })
+                    }
+                    Text("Sync starts with your next copy. It sends new text copied in other Windows apps to connected phones.",
+                        color = MaterialTheme.colorScheme.onBackground)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Automatically copy received text", Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onBackground)
+                    Switch(state.autoCopyClipboard, controller::setAutoCopyClipboard,
+                        Modifier.semantics { contentDescription = "Automatically copy received text" })
+                }
+                Text(if (state.device.platform == DevicePlatform.Android)
+                    "While connected, text is ready to paste in other apps. A connection notification keeps receiving active in the background."
+                    else "While connected, text is ready to paste in other apps. Keep Phone Connect running or minimized.",
+                    color = MaterialTheme.colorScheme.onBackground)
+                Text("The latest five received items stay in clipboard history until you remove them or restart the app.",
+                    color = MaterialTheme.colorScheme.onBackground)
+                Text("Camera, screen capture and PC control are not active.",
                     color = MaterialTheme.colorScheme.onBackground)
             } else {
                 Card(Modifier.fillMaxWidth()) {
@@ -168,6 +210,16 @@ fun App(
                         Text(connection?.detail ?: "Trusted · Disconnected")
                         if (connection?.status == ConnectionStatus.Connected) {
                             Button({ onSendFile(trusted.identity.id) }) { Text("Send file") }
+                            Button({ onSendClipboard(trusted.identity.id) },
+                                enabled = trusted.identity.id in state.clipboardPeers &&
+                                    trusted.identity.id !in state.clipboardSending) {
+                                Text(if (trusted.identity.id in state.clipboardSending) "Sending clipboard…" else "Send clipboard")
+                            }
+                            if (trusted.identity.id !in state.clipboardPeers) {
+                                Text("Update both apps to share clipboard text.")
+                            } else if (state.device.platform == DevicePlatform.Windows && state.syncClipboardToPhone) {
+                                Text("Clipboard sync on · Copy text on this PC, then paste on your phone.")
+                            }
                             OutlinedButton({ controller.disconnect(trusted.identity.id) }) { Text("Disconnect") }
                         } else if (state.device.platform == DevicePlatform.Android) {
                             Button({ ensureLocalNetworkAccess { controller.connect(trusted.identity.id) } },

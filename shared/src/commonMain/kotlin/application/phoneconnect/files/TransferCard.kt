@@ -1,4 +1,4 @@
-package application.phoneconnect
+package application.phoneconnect.files
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,9 +12,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import application.phoneconnect.model.TransferDirection
-import application.phoneconnect.model.TransferProgress
-import application.phoneconnect.model.TransferStatus
 import kotlin.math.roundToLong
 
 @Composable

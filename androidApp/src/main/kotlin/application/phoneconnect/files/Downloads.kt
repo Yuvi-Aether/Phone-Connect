@@ -1,30 +1,13 @@
-package application.phoneconnect
+package application.phoneconnect.files
 
 import android.app.Application
+import android.content.ContentValues
 import android.os.Build
 import android.os.Environment
-import android.content.ContentValues
 import android.provider.MediaStore
-import androidx.lifecycle.AndroidViewModel
-import application.phoneconnect.connection.LanController
-import application.phoneconnect.model.DevicePlatform
-import application.phoneconnect.security.InstallationStore
 import java.io.File
 
-/** Keep pairing and sockets alive across Activity recreation, and release them with the app owner. */
-class PhoneConnectViewModel(application: Application) : AndroidViewModel(application) {
-    val startup = runCatching {
-        LanController(InstallationStore(File(application.noBackupFilesDir, "phoneconnect"),
-            DevicePlatform.Android, "${Build.MANUFACTURER} ${Build.MODEL}"),
-            saveDownload = { file, name -> saveAndroidDownload(application, file, name) })
-    }
-
-    override fun onCleared() {
-        startup.getOrNull()?.close()
-    }
-}
-
-private fun saveAndroidDownload(app: Application, source: File, name: String): String {
+internal fun saveDownload(app: Application, source: File, name: String): String {
     if (Build.VERSION.SDK_INT < 29) {
         val folder = checkNotNull(app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS))
         val target = File(folder, "${java.util.UUID.randomUUID()}-$name")

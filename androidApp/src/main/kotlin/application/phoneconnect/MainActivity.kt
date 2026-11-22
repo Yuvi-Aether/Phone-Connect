@@ -7,34 +7,33 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import android.os.Build
-import android.provider.OpenableColumns
-import application.phoneconnect.connection.LanController
-import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
+import androidx.lifecycle.repeatOnLifecycle
+import application.phoneconnect.clipboard.copyClipboard
+import application.phoneconnect.clipboard.sendClipboard
+import application.phoneconnect.connection.ConnectionService
+import application.phoneconnect.connection.Controller
+import application.phoneconnect.connection.needsConnectionService
+import application.phoneconnect.files.sendSelectedFile
+import application.phoneconnect.pairing.scanPairingQrCode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private lateinit var controller: LanController
+    private lateinit var controller: Controller
     private var fileRecipient: String? = null
     private val filePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val peer = fileRecipient
         fileRecipient = null
         if (uri != null && peer != null) lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
-                val (name, size) = checkNotNull(contentResolver.query(uri,
-                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)).use {
-                    check(it.moveToFirst() && !it.isNull(1))
-                    checkNotNull(it.getString(0)) to it.getLong(1)
-                }
-                controller.sendFile(peer, name, size) { checkNotNull(contentResolver.openInputStream(uri)) }
-            }.onFailure { controller.reportError("Couldn't read this file's name or size.") }
+            contentResolver.sendSelectedFile(controller, peer, uri)
         }
     }
     private var afterNetworkPermission: (() -> Unit)? = null
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val localNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val action = afterNetworkPermission
         afterNetworkPermission = null
@@ -45,8 +44,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val viewModel = ViewModelProvider(this)[PhoneConnectViewModel::class.java]
-        val startup = viewModel.startup
+        val startup = (application as PhoneConnectApplication).startup
         if (startup.isFailure) {
             setContent { StartupFailure(startup.exceptionOrNull()?.message ?: "Device storage is unavailable") }
             return
@@ -54,8 +52,25 @@ class MainActivity : ComponentActivity() {
         controller = startup.getOrThrow()
         fileRecipient = savedInstanceState?.getString("fileRecipient")
 
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                controller.state.map { it.needsConnectionService() }.distinctUntilChanged().collect { active ->
+                    if (active) {
+                        try {
+                            ConnectionService.start(this@MainActivity)
+                            requestConnectionNotification()
+                        } catch (_: RuntimeException) {
+                            controller.reportError("Background connection unavailable. Keep Phone Connect open and reconnect.")
+                        }
+                    }
+                }
+            }
+        }
+
         setContent {
-            App(controller, onScanQrCode = ::scanQrCode, ensureLocalNetworkAccess = ::ensureLocalNetworkAccess,
+            App(controller, onScanQrCode = { scanPairingQrCode(controller) }, ensureLocalNetworkAccess = ::ensureLocalNetworkAccess,
+                onSendClipboard = { peer -> sendClipboard(controller, peer) },
+                onCopyClipboard = { text -> copyClipboard(controller, text) },
                 onSendFile = { peer ->
                     fileRecipient = peer
                     filePicker.launch("*/*")
@@ -75,17 +90,14 @@ class MainActivity : ComponentActivity() {
             localNetworkPermission.launch(permission)
         } else action()
     }
-    private fun scanQrCode() {
-        val scanner = GmsBarcodeScanning.getClient(this, GmsBarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build())
-        scanner.startScan()
-            .addOnSuccessListener { barcode ->
-                barcode.rawValue?.let(controller::scanPairingCode)
-                    ?: controller.reportError("This QR code has no pairing data")
-            }
-            .addOnFailureListener {
-                controller.reportError("QR scanner unavailable. Update Google Play services, or enter the PC's pairing code.")
-            }
-    }
 
+    private fun requestConnectionNotification() {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED) return
+        val preferences = getSharedPreferences("connection_notification", MODE_PRIVATE)
+        if (!preferences.getBoolean("requested", false)) {
+            preferences.edit().putBoolean("requested", true).apply()
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 }

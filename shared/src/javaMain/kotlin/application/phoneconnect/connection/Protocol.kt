@@ -18,6 +18,7 @@ import javax.net.ssl.X509TrustManager
 
 internal const val PROTOCOL = "PHONE_CONNECT_1"
 internal const val FILE_PROTOCOL = "PHONE_CONNECT_2"
+internal const val CLIPBOARD_PROTOCOL = "PHONE_CONNECT_3"
 internal const val PAIRING_REVOKED = "REVOKED"
 internal const val IO_TIMEOUT_MILLIS = 15_000
 internal const val NETWORK_BUFFER_SIZE = 1024 * 1024

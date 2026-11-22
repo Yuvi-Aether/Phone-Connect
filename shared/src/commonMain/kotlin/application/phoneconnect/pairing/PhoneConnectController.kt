@@ -1,14 +1,14 @@
 package application.phoneconnect.pairing
 
+import application.phoneconnect.clipboard.ReceivedClipboard
+import application.phoneconnect.files.IncomingFile
+import application.phoneconnect.files.TransferProgress
 import application.phoneconnect.model.ConnectionState
 import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.TrustedDevice
-import application.phoneconnect.model.TransferProgress
 import kotlinx.coroutines.flow.StateFlow
 
 enum class ThemePreference { System, Light, Dark }
-
-data class IncomingFile(val id: String, val sender: DeviceIdentity, val name: String, val size: Long)
 
 data class PairingState(
     val device: DeviceIdentity,
@@ -26,7 +26,14 @@ data class PairingState(
     val theme: ThemePreference = ThemePreference.System,
     val incomingFiles: List<IncomingFile> = emptyList(),
     val transfers: List<TransferProgress> = emptyList(),
-)
+    val clipboardPeers: Set<String> = emptySet(),
+    val clipboardSending: Set<String> = emptySet(),
+    val clipboardHistory: List<ReceivedClipboard> = emptyList(),
+    val autoCopyClipboard: Boolean = true,
+    val syncClipboardToPhone: Boolean = true,
+) {
+    val receivedClipboard: ReceivedClipboard? get() = clipboardHistory.firstOrNull()
+}
 
 interface PhoneConnectController {
     val state: StateFlow<PairingState>
@@ -41,6 +48,11 @@ interface PhoneConnectController {
     fun disconnect(deviceId: String)
     fun approveIncomingFile(id: String, approve: Boolean)
     fun cancelTransfer(id: String)
+    fun sendClipboard(deviceId: String, text: String): Boolean
+    fun dismissClipboard(id: String)
+    fun clearClipboardHistory()
+    fun setAutoCopyClipboard(enabled: Boolean)
+    fun setSyncClipboardToPhone(enabled: Boolean)
     fun revoke(deviceId: String)
     fun rename(name: String)
     fun setTheme(theme: ThemePreference)

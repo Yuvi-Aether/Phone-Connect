@@ -1,7 +1,7 @@
 # Phone Connect
 
 Kotlin Multiplatform app for Android phones and Windows PCs. Phone Connect provides QR pairing,
-trusted-device management, and two-way file transfers over an authenticated local connection.
+trusted-device management, two-way file transfers, and tap-to-send clipboard text over an authenticated local connection.
 
 ## Build and run
 
@@ -70,6 +70,53 @@ On Windows, received files are saved in `Downloads/Phone Connect` in your user f
 and later, find them in `Download/Phone Connect` in the Files app. On older Android versions, the
 download message shows the app-specific download folder.
 
+## Share clipboard text
+
+Update both apps to the Phase 3 build and connect your paired devices.
+
+**Windows → Android:** Copy text in another Windows app, then use **Paste** on your connected
+phone. Phone Connect can stay minimized on Windows and run in the background on Android.
+There is no need to press Send clipboard or open Phone Connect on the receiving phone.
+
+**Sync PC clipboard to phone** is enabled by default in Windows Settings. It sends new copies to
+connected, trusted phones. Sync starts with the next copy after connecting or enabling the switch,
+so an existing clipboard is not sent on startup or reconnect. Turn the switch off to pause sync.
+Text received from a phone or copied through Phone Connect's history is not automatically sent back.
+If you copy again while a clipboard delivery is busy, the latest copy is queued for that phone.
+
+**Android → Windows:** Copy text, open Phone Connect, and select **Send clipboard** next to the PC.
+Android restricts background clipboard reading, so sending from the phone remains manual. The
+**Send clipboard** button is also available on Windows when automatic sync is off.
+
+Received text is automatically placed on the receiving device's clipboard. Use **Paste** or
+**Ctrl+V** in your other app. The **Clipboard history** shows the latest five received items,
+newest first. Select **Copy** on any item to reuse it, **Remove** to delete one item, or **Clear all**
+to empty the history.
+
+Clipboard sharing supports plain text up to 1 MiB per message, including Unicode and multiline text.
+The receiver holds up to five received clips in memory. The oldest is removed when a sixth arrives.
+History clears when the app restarts and is never saved to disk. Copying an item keeps it in history.
+Text travels through the authenticated TLS connection.
+
+**Automatically copy received text** is enabled by default in Settings. Turn it off to receive
+text into history without replacing your clipboard. This preference is saved on each device.
+Each new receipt is applied once. Changing settings or removing history does not copy old text again.
+
+On Android, connecting starts a background connection service with an ongoing **Phone Connect**
+notification. Allow notifications when Android asks so you can see the connection and use its
+**Disconnect** action. You can switch to another app or dismiss the Phone Connect screen while
+connected. On Windows, keep Phone Connect running or minimized.
+
+Developer Options and USB debugging are not required for clipboard receiving. Android can still
+stop the connection if you force-stop the app or restrict its background activity. Reconnect from
+the phone after restarting the app or losing the network connection.
+
+Android reads the clipboard when you press **Send clipboard** while the app has input focus.
+Windows checks its clipboard change counter while sync is enabled and a compatible phone is connected,
+and reads text when a new copy is detected. It also reads text on a manual **Send clipboard** press.
+Receiving writes the incoming text when automatic copying is enabled, and the **Copy**
+button can copy any saved history item again. [Android clipboard access](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste)
+
 ## Connection troubleshooting
 
 - The app uses TCP **47589** for connections and UDP **47589** for short-code discovery.
@@ -78,7 +125,8 @@ download message shows the app-specific download folder.
 - Choose the actual Wi-Fi address, rather than a VPN, Bluetooth, or unused adapter.
   Public IPs, hostnames, and IPv6 endpoints are rejected by the Phase 1 QR format.
 - Guest-network client isolation can block local connections even when both devices use the same Wi-Fi name.
-- Keep the Android app open for this phase; background services and automatic reconnection are not implemented.
+- Android keeps an active connection in the background with an ongoing notification. Automatic
+  reconnection is not implemented. Reconnect from the phone after a network interruption.
 - If the PC address changes, generate a fresh QR and confirm pairing again to update its saved endpoint.
 - If a code is immediately expired, check the clocks on both devices. If the PC identity changes,
   revoke the old pairing and scan a fresh code.
@@ -94,7 +142,7 @@ download message shows the app-specific download folder.
 - `shared/commonMain`: shared Compose screens, device/pairing/connection/transfer models, strict QR validation,
   controller interface, and presentation state.
 - `shared/javaMain`: shared Android/JVM TLS sockets, RSA device authentication, persistent identities/trust,
-  QR generation, heartbeat lifecycle, consent-gated file streaming, and controller implementation.
+  QR generation, heartbeat lifecycle, consent-gated file streaming, text clipboard transport, and controller implementation.
 - `shared/jvmMain`: PC self-signed certificate creation, TLS server key setup, and owner-only storage permissions.
 
 The QR contains a random 256-bit one-use token, the public PC certificate fingerprint, endpoint, identity,
@@ -115,14 +163,17 @@ and then uses the same pinned pairing flow as the QR.
 ## Tests
 
 ```powershell
-.\gradlew.bat :shared:jvmTest :shared:testAndroidHostTest
+.\gradlew.bat :shared:jvmTest :shared:testAndroidHostTest :desktopApp:test
 ```
 
 Common tests validate QR parsing, expiry, local endpoint restrictions, Unicode identities, and transfer model bounds.
 JVM integration tests use real loopback TLS sockets to check consent, persistence, reconnection, identity updates,
-certificate pinning, wrong tokens, used-code replay, untrusted keys, revocation, and file transfer consent
-in both directions. Android host tests run the
+certificate pinning, wrong tokens, used-code replay, untrusted keys, revocation, file transfer consent,
+clipboard text delivery, payload bounds, and older-peer compatibility. Android host tests run the
 shared common suite plus installation persistence on the Android variant.
+Desktop sync tests cover new-copy detection, pause/reconnect behavior, bounded latest-copy queuing,
+recipient filtering, echo suppression, and the native Windows clipboard metadata APIs. They do not
+read or replace the user's clipboard contents.
 These automated socket tests complement testing between a physical phone and PC.
 
 Protocol notes and validation results are recorded in `PHASE_1_STATUS.md`.

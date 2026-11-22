@@ -14,6 +14,8 @@ dependencies {
     implementation(libs.jna.platform)
 
     implementation(libs.compose.uiToolingPreview)
+    implementation(libs.compose.components.resources)
+    testImplementation(libs.kotlin.testJunit)
 }
 
 compose.desktop {
@@ -25,6 +27,9 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "application.phoneconnect"
             packageVersion = "1.0.0"
+            windows {
+                iconFile.set(project.file("src/main/resources/icons/phone-connect.ico"))
+            }
         }
     }
 }

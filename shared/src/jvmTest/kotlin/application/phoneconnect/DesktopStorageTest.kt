@@ -1,5 +1,6 @@
 package application.phoneconnect
 
+import application.phoneconnect.connection.protectDesktopDirectory
 import java.nio.file.Files
 import java.nio.file.attribute.AclFileAttributeView
 import kotlin.test.Test
