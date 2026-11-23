@@ -1,11 +1,7 @@
 package application.phoneconnect.control
 
-enum class RemoteFeature { Control, Screen }
+enum class RemoteFeature { Control, Screen, Webcam }
 enum class RemotePhase { Requesting, AwaitingConsent, Active }
-enum class MirroringProfile(val frameIntervalMillis: Long, val jpegQuality: Int) {
-    Balanced(66, 65),
-    LowLatency(33, 55),
-}
 enum class InputKind { Move, Scroll, Click, DragStart, DragEnd, Key, Text, TextEdit }
 enum class MouseButton { Left, Middle, Right }
 enum class ControlKey { Enter, Backspace, Tab, Escape, Delete, Left, Right, Up, Down, Home, End, PageUp, PageDown, A, C, V, X, Z }

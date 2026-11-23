@@ -2,7 +2,7 @@ package application.phoneconnect.connection
 
 import application.phoneconnect.control.PcInput
 import application.phoneconnect.control.RemoteFeature
-import application.phoneconnect.control.MirroringProfile
+import application.phoneconnect.control.RemotePhase
 import application.phoneconnect.control.RemoteInput
 import application.phoneconnect.control.transport.RemoteSession
 import application.phoneconnect.clipboard.CLIPBOARD_HISTORY_LIMIT
@@ -78,11 +78,12 @@ class Controller(
     private val copyReceivedClipboard: ((String) -> Unit)? = null,
     private val pcInput: PcInput? = null,
     private val remoteEnabled: Boolean = true,
+    private val webcamEnabled: Boolean = true,
 ) : PhoneConnectController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutableState = MutableStateFlow(PairingState(store.identity(), store.trustedDevices(),
         theme = store.theme(), autoCopyClipboard = store.autoCopyClipboard(),
-        syncClipboardToPhone = store.syncClipboardToPhone(), mirroringProfile = store.mirroringProfile()))
+        syncClipboardToPhone = store.syncClipboardToPhone()))
     override val state = mutableState.asStateFlow()
     private val closed = AtomicBoolean(false)
     private val connecting = AtomicBoolean(false)
@@ -96,6 +97,8 @@ class Controller(
     private val remoteSessions = ConcurrentHashMap<SSLSocket, RemoteSession>()
     private val inputLock = Any()
     private var inputOwner: SSLSocket? = null
+    private val webcamLock = Any()
+    private var webcamOwner: SSLSocket? = null
     private val sockets = ConcurrentHashMap.newKeySet<SSLSocket>()
     private val workers = Semaphore(8)
     private val invitationLock = Any()
@@ -281,9 +284,20 @@ class Controller(
         openConnection(device.identity, endpoint, pin, "")
     }
 
+    override fun connectToAddress(deviceId: String, host: String) {
+        if (sessions.containsKey(deviceId)) return reportError("Disconnect this PC before changing its network address.")
+        val device = store.trustedDevices().find { it.identity.id == deviceId }
+            ?: return reportError("Pair this PC first from Devices.")
+        val pin = device.certificateFingerprint ?: return reportError("Pair this PC again.")
+        val endpoint = runCatching { Endpoint(host.trim(), device.endpoint?.port ?: DEFAULT_PORT) }
+            .getOrElse { return reportError("Enter the local IPv4 address shown by the Windows app.") }
+        openConnection(device.identity, endpoint, pin, "")
+    }
+
     private fun openConnection(
         expected: DeviceIdentity, endpoint: Endpoint, pin: String, token: String,
         protocol: String = when {
+            webcamEnabled && remoteEnabled && fileTransferEnabled && clipboardEnabled -> WEBCAM_PROTOCOL
             remoteEnabled && fileTransferEnabled && clipboardEnabled -> CONTROL_PROTOCOL
             fileTransferEnabled && clipboardEnabled -> CLIPBOARD_PROTOCOL
             fileTransferEnabled -> FILE_PROTOCOL
@@ -350,8 +364,9 @@ class Controller(
                 }
                 refreshTrust()
                 val files = if (protocol != PROTOCOL) attachFiles(socket, output, remote) else null
-                val clipboard = if (protocol == CLIPBOARD_PROTOCOL || protocol == CONTROL_PROTOCOL) attachClipboard(socket, output, remote) else null
-                val remoteSession = if (protocol == CONTROL_PROTOCOL) attachRemote(socket, output, remote) else null
+                val clipboard = if (protocol in listOf(CLIPBOARD_PROTOCOL, CONTROL_PROTOCOL, WEBCAM_PROTOCOL)) attachClipboard(socket, output, remote) else null
+                val remoteSession = if (protocol == CONTROL_PROTOCOL || protocol == WEBCAM_PROTOCOL)
+                    attachRemote(socket, output, remote, protocol == WEBCAM_PROTOCOL) else null
                 connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local network · TLS 1.2")
                 mutableState.update { it.copy(busy = false, message = "Connected to ${remote.name}") }
                 connecting.set(false)
@@ -428,6 +443,7 @@ class Controller(
                 connecting.set(false)
                 if (retryLegacy && !closed.get()) {
                     val fallback = when (protocol) {
+                        WEBCAM_PROTOCOL -> CONTROL_PROTOCOL
                         CONTROL_PROTOCOL -> CLIPBOARD_PROTOCOL
                         CLIPBOARD_PROTOCOL -> FILE_PROTOCOL
                         else -> PROTOCOL
@@ -451,7 +467,8 @@ class Controller(
             val protocol = input.readUTF()
             require(protocol == PROTOCOL || (fileTransferEnabled && protocol == FILE_PROTOCOL) ||
                 (fileTransferEnabled && clipboardEnabled && protocol == CLIPBOARD_PROTOCOL) ||
-                (remoteEnabled && fileTransferEnabled && clipboardEnabled && protocol == CONTROL_PROTOCOL)) {
+                (remoteEnabled && fileTransferEnabled && clipboardEnabled && protocol == CONTROL_PROTOCOL) ||
+                (webcamEnabled && remoteEnabled && fileTransferEnabled && clipboardEnabled && protocol == WEBCAM_PROTOCOL)) {
                 "Unsupported connection protocol"
             }
             val mode = input.readUTF()
@@ -537,8 +554,9 @@ class Controller(
             }
             refreshTrust()
             val files = if (protocol != PROTOCOL) attachFiles(socket, output, remote) else null
-            val clipboard = if (protocol == CLIPBOARD_PROTOCOL || protocol == CONTROL_PROTOCOL) attachClipboard(socket, output, remote) else null
-            val remoteSession = if (protocol == CONTROL_PROTOCOL) attachRemote(socket, output, remote) else null
+            val clipboard = if (protocol in listOf(CLIPBOARD_PROTOCOL, CONTROL_PROTOCOL, WEBCAM_PROTOCOL)) attachClipboard(socket, output, remote) else null
+            val remoteSession = if (protocol == CONTROL_PROTOCOL || protocol == WEBCAM_PROTOCOL)
+                attachRemote(socket, output, remote, protocol == WEBCAM_PROTOCOL) else null
             connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local network · TLS 1.2")
             mutableState.update { it.copy(message = "Connected to ${remote.name}") }
             while (!closed.get() && !socket.isClosed) {
@@ -588,7 +606,7 @@ class Controller(
     private fun transferSender(remote: DeviceIdentity): DeviceIdentity =
         state.value.trustedDevices.firstOrNull { it.identity.id == remote.id }?.identity ?: remote
 
-    private fun attachRemote(socket: SSLSocket, output: DataOutputStream, remote: DeviceIdentity): RemoteSession {
+    private fun attachRemote(socket: SSLSocket, output: DataOutputStream, remote: DeviceIdentity, webcam: Boolean): RemoteSession {
         val session = RemoteSession(remote.id, store.identity().platform, socket, output, scope,
             { feature, next ->
                 mutableState.update { state ->
@@ -597,10 +615,17 @@ class Controller(
                             listOfNotNull(next),
                         screenFrames = if (feature == RemoteFeature.Screen && next == null)
                             state.screenFrames - remote.id else state.screenFrames,
+                        webcamFrames = if (feature == RemoteFeature.Webcam && next == null)
+                            state.webcamFrames - remote.id else state.webcamFrames,
+                        webcamSwitchingCamera = if (feature == RemoteFeature.Webcam && next == null)
+                            false else state.webcamSwitchingCamera,
                     )
                 }
             },
-            { bytes -> mutableState.update { it.copy(screenFrames = it.screenFrames + (remote.id to bytes)) } },
+            { feature, bytes -> mutableState.update {
+                if (feature == RemoteFeature.Webcam) it.copy(webcamFrames = it.webcamFrames + (remote.id to bytes))
+                else it.copy(screenFrames = it.screenFrames + (remote.id to bytes))
+            } },
             { store.trustedDevices().any { it.identity.id == remote.id && it.alwaysAllowControl } },
             {
                 synchronized(inputLock) {
@@ -621,6 +646,12 @@ class Controller(
             },
             { event -> synchronized(inputLock) { if (inputOwner === socket) pcInput?.apply(event) } },
             ::reportError,
+            webcam,
+            { synchronized(webcamLock) {
+                if (webcamOwner != null && webcamOwner !== socket) false
+                else { webcamOwner = socket; true }
+            } },
+            { synchronized(webcamLock) { if (webcamOwner === socket) webcamOwner = null } },
         )
         remoteSessions[socket] = session
         refreshRemotePeers()
@@ -629,7 +660,8 @@ class Controller(
 
     private fun refreshRemotePeers() {
         mutableState.update { state ->
-            state.copy(remotePeers = sessions.filterValues { remoteSessions.containsKey(it) }.keys.toSet())
+            state.copy(remotePeers = sessions.filterValues { remoteSessions.containsKey(it) }.keys.toSet(),
+                webcamPeers = sessions.filterValues { remoteSessions[it]?.webcamEnabled == true }.keys.toSet())
         }
     }
 
@@ -661,13 +693,34 @@ class Controller(
 
     override fun sendRemoteInput(peerId: String, input: RemoteInput) { remote(peerId)?.sendInput(input) }
     override fun startScreen(peerId: String) { remote(peerId)?.startScreen() }
-    override fun sendScreenFrame(peerId: String, frame: ByteArray) { remote(peerId)?.sendFrame(frame) }
+    override fun sendScreenFrame(peerId: String, frame: ByteArray, sessionId: String) {
+        remote(peerId)?.sendFrame(frame, sessionId)
+    }
+    override fun startWebcam(peerId: String) { remote(peerId)?.startWebcam() }
+    override fun sendWebcamFrame(peerId: String, frame: ByteArray, sessionId: String) {
+        remote(peerId)?.sendWebcamFrame(frame, sessionId)
+    }
 
-    override fun setMirroringProfile(profile: MirroringProfile) {
-        saveSetting("Couldn't save mirroring settings") {
-            store.setMirroringProfile(profile)
-            mutableState.update { it.copy(mirroringProfile = profile) }
-        }
+    override fun setWebcamCamera(frontCamera: Boolean) {
+        if (state.value.device.platform != DevicePlatform.Android) return
+        mutableState.update { state -> state.copy(webcamFrontCamera = frontCamera,
+            webcamSwitchingCamera = state.webcamSwitchingCamera || (state.webcamFrontCamera != frontCamera &&
+                state.remoteSessions.any { it.feature == RemoteFeature.Webcam && it.phase == RemotePhase.Active })) }
+    }
+
+    override fun setWebcamMirrored(mirrored: Boolean) {
+        if (state.value.device.platform == DevicePlatform.Android)
+            mutableState.update { it.copy(webcamMirrored = mirrored) }
+    }
+
+    fun setWebcamSwitchingCamera() {
+        mutableState.update { it.copy(webcamSwitchingCamera = true) }
+    }
+
+    fun webcamCameraReady(frontCamera: Boolean, frameRate: Int) {
+        require(frameRate == 30 || frameRate == 60) { "Unsupported camera frame rate" }
+        mutableState.update { if (it.webcamFrontCamera == frontCamera)
+            it.copy(webcamFrameRate = frameRate, webcamSwitchingCamera = false) else it }
     }
 
     private fun attachClipboard(socket: SSLSocket, output: DataOutputStream, remote: DeviceIdentity): Clipboard {

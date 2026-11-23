@@ -5,7 +5,6 @@ import application.phoneconnect.model.DevicePlatform
 import application.phoneconnect.model.Endpoint
 import application.phoneconnect.model.TrustedDevice
 import application.phoneconnect.pairing.ThemePreference
-import application.phoneconnect.control.MirroringProfile
 import java.io.File
 import java.io.FileOutputStream
 import java.security.KeyFactory
@@ -88,15 +87,6 @@ class InstallationStore(val directory: File, private val platform: DevicePlatfor
     @Synchronized
     fun setSyncClipboardToPhone(enabled: Boolean) {
         preferences.setProperty("syncClipboardToPhone", enabled.toString())
-        write("preferences.properties", preferences)
-    }
-
-    @Synchronized
-    fun mirroringProfile(): MirroringProfile = MirroringProfile.valueOf(preferences.getProperty("mirroringProfile", "Balanced"))
-
-    @Synchronized
-    fun setMirroringProfile(profile: MirroringProfile) {
-        preferences.setProperty("mirroringProfile", profile.name)
         write("preferences.properties", preferences)
     }
 

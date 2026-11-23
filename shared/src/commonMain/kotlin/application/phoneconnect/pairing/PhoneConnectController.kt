@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.StateFlow
 import application.phoneconnect.control.RemoteFeature
 import application.phoneconnect.control.RemoteInput
 import application.phoneconnect.control.RemoteSessionState
-import application.phoneconnect.control.MirroringProfile
 
 enum class ThemePreference { System, Light, Dark }
 
@@ -38,7 +37,12 @@ data class PairingState(
     val remotePeers: Set<String> = emptySet(),
     val remoteSessions: List<RemoteSessionState> = emptyList(),
     val screenFrames: Map<String, ByteArray> = emptyMap(),
-    val mirroringProfile: MirroringProfile = MirroringProfile.Balanced,
+    val webcamPeers: Set<String> = emptySet(),
+    val webcamFrames: Map<String, ByteArray> = emptyMap(),
+    val webcamFrontCamera: Boolean = true,
+    val webcamFrameRate: Int = 30,
+    val webcamMirrored: Boolean = false,
+    val webcamSwitchingCamera: Boolean = false,
 ) {
     val receivedClipboard: ReceivedClipboard? get() = clipboardHistory.firstOrNull()
 }
@@ -53,6 +57,7 @@ interface PhoneConnectController {
     fun approveIncomingDevice(approve: Boolean)
     fun dismissPairAgain()
     fun connect(deviceId: String)
+    fun connectToAddress(deviceId: String, host: String)
     fun disconnect(deviceId: String)
     fun approveIncomingFile(id: String, approve: Boolean)
     fun cancelTransfer(id: String)
@@ -72,6 +77,9 @@ interface PhoneConnectController {
     fun stopRemote(peerId: String, feature: RemoteFeature)
     fun sendRemoteInput(peerId: String, input: RemoteInput)
     fun startScreen(peerId: String)
-    fun sendScreenFrame(peerId: String, frame: ByteArray)
-    fun setMirroringProfile(profile: MirroringProfile)
+    fun sendScreenFrame(peerId: String, frame: ByteArray, sessionId: String)
+    fun startWebcam(peerId: String)
+    fun sendWebcamFrame(peerId: String, frame: ByteArray, sessionId: String)
+    fun setWebcamCamera(frontCamera: Boolean)
+    fun setWebcamMirrored(mirrored: Boolean)
 }

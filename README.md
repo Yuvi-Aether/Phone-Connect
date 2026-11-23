@@ -2,13 +2,19 @@
 
 Kotlin Multiplatform app for Android phones and Windows PCs. Phone Connect provides QR pairing,
 trusted-device management, two-way file transfers, clipboard text, phone screen mirroring, and phone-to-PC
-touchpad and keyboard control over an authenticated local connection.
+touchpad and keyboard control, and a phone webcam over an authenticated local connection.
 
 ## Build and run
 
 Use JDK 21 and the Android SDK platform configured in `gradle/libs.versions.toml` (currently API 37).
 Set `JAVA_HOME` to your JDK and `sdk.dir` in your untracked `local.properties` to the Android SDK.
 Use the existing Gradle wrapper; no system Gradle installation is required.
+The Windows camera binaries and their license notices are included in the project.
+Normal builds and launches do not need Visual Studio, a C++ compiler, PowerShell 7,
+OBS, a separate camera installer, or additional runtime downloads. Kotlin owns capture,
+consent, networking, UI, and the Windows sender; the bundled native component provides
+the Windows camera interface. The packaged Windows app includes its Java runtime.
+Optional native-component maintenance is documented in [desktopApp/native/README.md](desktopApp/native/README.md).
 
 On Windows, from the repository root:
 
@@ -32,6 +38,55 @@ Other operating-system packaging entries from the original scaffold are preserve
 
 On a machine with limited free memory, append `--max-workers=2` and
 `'-Pkotlin.compiler.execution.strategy=in-process'` to run fewer build workers.
+
+## Phone webcam (Phase 5)
+
+1. Open Phone Connect on Windows, then pair and connect in **Devices** on the same private Wi-Fi network.
+2. **Phone Connect Camera** is prepared automatically for the current Windows account.
+   No manual installation or administrator access is needed. It supports both 64-bit and
+   32-bit DirectShow calling apps on Windows 10 and 11 while Phone Connect is running.
+3. On the phone, open **Webcam**, choose Front or Rear, then **Start webcam** and grant
+   Android camera permission. A Windows request also requires **Allow and start camera**
+   on the phone. Connecting or reopening either app never starts the camera automatically.
+   Front and Rear can be changed while sharing; the webcam session remains connected during
+   the brief lens change. **Mirror video** flips the outgoing video and Windows preview.
+   The selected lens survives tab changes, activity recreation, and switching between
+   Wi-Fi and USB connections. Frame rate is automatic.
+4. Open Zoom, Teams, or your browser, and select **Phone Connect Camera**
+   as its camera. Keep Phone Connect running on Windows. Use the meeting app's microphone;
+   phone microphone streaming is not part of this phase.
+5. Stop from either Webcam tab or Android's **Stop webcam** notification. Disconnecting or
+   unpairing ends the session. The Windows output clears after Stop, or within roughly
+   two seconds without fresh video. Only one phone can own the Windows webcam at a time.
+
+The Windows output is 640 × 480 with a 60 fps target, preserving the phone image's aspect ratio.
+The phone automatically targets up to 60 fps when the selected camera advertises a matching
+auto-exposure range and sufficient YUV output speed for the selected resolution; otherwise
+it targets up to 30 fps. There is no manual frame-rate selector. Android chooses the actual
+capture rate within the supported range according to exposure and lighting. Slow processing
+or connections drop older frames so video stays current.
+Some phones reserve 60 fps for their own camera app and do not expose it to third-party apps.
+The Windows preview reports the measured rate of fresh video frames, so a 60 fps output
+does not imply that the phone supplied 60 different images each second. Actual capture
+rate depends on lighting, the phone, camera, network, and JPEG processing. This is
+a DirectShow camera: camera clients that only support physical devices or Media Foundation
+may not list it. Windows' own Camera app is not the compatibility test for this component.
+
+For wired video, use a USB data cable and Android's normal **USB tethering** setting.
+No Developer options, USB debugging, ADB, or camera driver on Android is required. In
+Windows, identify the USB tethering adapter's IPv4 address (the app lists PC addresses).
+In Android **Devices**, disconnect the PC, enter that USB address in the trusted device's
+**PC network address** field, and reconnect. The
+existing certificate and pairing are checked again. Then start Webcam. Video and control
+use this selected USB network connection; the apps do not silently switch back to Wi-Fi.
+USB tethering availability and simultaneous Wi-Fi depend on the phone and its firmware.
+Reconnect to the PC's Wi-Fi address to return to wireless use.
+
+Camera binaries are kept under `%LOCALAPPDATA%/PhoneConnect/camera/<checksum>/` so their
+registered paths remain valid when the app image moves. The bundled Softcam MIT notice
+and Microsoft Base Classes notice are inside `camera/` in the desktop application JAR.
+The app registers the camera automatically at startup and removes its registration on
+normal exit. Native development checks are optional and described in the native README.
 
 ## Pair the phone and PC
 
@@ -145,17 +200,17 @@ input; **Screen** is a separate tab for phone screen mirroring and its consent r
   a screen-sharing notification with a stop action. Disconnecting ends sessions and releases held input.
 
 Only one phone can control a PC at a time. Pending requests expire after 60 seconds. Reconnecting
-does not resume control or screen capture automatically. **Balanced** mirroring targets 15 frames per
-second. Choose **Low latency** in Android **Screen** for 5 GHz Wi-Fi or a wired USB-tethered connection;
-it targets 30 frames per second with slightly lower JPEG quality. Only the latest unsent frame
-is kept, Windows decodes in memory, and the connection disables TCP's small-packet delay. The saved
-profile can be changed during sharing. Band selection is manual; the app does not detect hotspot bands.
+does not resume control or screen capture automatically. Screen-sharing frame rate is automatic,
+up to 60 fps. Capture pacing adjusts to the phone's measured encoding time and increases again
+when processing becomes faster. Actual playback also depends on display updates, the PC, and
+the connection. Only the latest unsent frame is kept, Windows decodes in memory, and the connection
+disables TCP's small-packet delay. There are no Balanced or Low latency profile controls.
 
-For wired mirroring, enable **USB tethering** in Android's network settings. On Windows, pair using
-the PC's USB/Ethernet adapter IPv4 address rather than its Wi-Fi address, then connect and share as
+For wired mirroring, enable **USB tethering** in Android's network settings. In **Devices**,
+disconnect and reconnect the trusted PC using its USB/Ethernet adapter IPv4 address, then share as
 usual. USB debugging and ADB are not required. Actual latency depends on the phone, network, and PC;
-the app does not claim a measured latency advantage for either path yet. Both profiles limit the
-longest image edge to 960 pixels and include no audio.
+the app does not claim a measured latency advantage for either path yet. Screen sharing limits the
+longest image edge to 960 pixels and includes no audio.
 Android-protected content can appear blank. Windows input is subject to normal OS restrictions
 for elevated applications and secure desktop prompts.
 

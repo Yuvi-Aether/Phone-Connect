@@ -45,6 +45,7 @@ class ScreenCaptureService : Service() {
     private var thread: HandlerThread? = null
     private var peer: String? = null
     private var controller: Controller? = null
+    @Volatile private var sessionId: String? = null
     @Volatile private var stopping = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -73,6 +74,7 @@ class ScreenCaptureService : Service() {
         }
         controller = current
         peer = recipient
+        sessionId = request
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -109,10 +111,14 @@ class ScreenCaptureService : Service() {
             display = capture.createVirtualDisplay("Phone Connect screen", size.first, size.second,
                 metrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader.surface, null, handler)
             current.startScreen(recipient)
+            sessionId = current.state.value.remoteSessions.find {
+                it.peerId == recipient && it.feature == RemoteFeature.Screen && it.phase == RemotePhase.Active
+            }?.id
+            check(sessionId != null) { "Screen sharing session expired" }
             scope.launch {
                 current.state.collect { state ->
                     if (recipient !in state.remotePeers || state.remoteSessions.none {
-                        it.peerId == recipient && it.feature == RemoteFeature.Screen && it.phase == RemotePhase.Active
+                        it.peerId == recipient && it.id == sessionId && it.feature == RemoteFeature.Screen && it.phase == RemotePhase.Active
                     }) stopSelf()
                 }
             }
@@ -166,15 +172,14 @@ class ScreenCaptureService : Service() {
     }
 
     private fun makeReader(width: Int, height: Int, handler: Handler): ImageReader {
-        var lastFrame = 0L
+        val pacing = ScreenFramePacer()
         return ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2).apply {
             setOnImageAvailableListener({ source ->
                 try {
                     source.acquireLatestImage()?.use { image ->
-                        val now = SystemClock.elapsedRealtime()
-                        val profile = controller?.state?.value?.mirroringProfile ?: MirroringProfile.Balanced
-                        if (now - lastFrame < profile.frameIntervalMillis || stopping) return@use
-                        lastFrame = now
+                        val now = SystemClock.elapsedRealtimeNanos()
+                        val captureSession = sessionId
+                        if (stopping || captureSession == null || !pacing.shouldCapture(now)) return@use
                         val plane = image.planes[0]
                         check(plane.pixelStride == 4)
                         val pixels = ByteBuffer.allocate(width * height * 4)
@@ -189,9 +194,10 @@ class ScreenCaptureService : Service() {
                         try {
                             bitmap.copyPixelsFromBuffer(pixels)
                             val bytes = ByteArrayOutputStream()
-                            bitmap.compress(Bitmap.CompressFormat.JPEG, profile.jpegQuality, bytes)
-                            peer?.let { controller?.sendScreenFrame(it, bytes.toByteArray()) }
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, 65, bytes)
+                            peer?.let { controller?.sendScreenFrame(it, bytes.toByteArray(), captureSession) }
                         } finally { bitmap.recycle() }
+                        pacing.encoded(now, SystemClock.elapsedRealtimeNanos())
                     }
                 } catch (_: IllegalStateException) {
                     // ImageReader can close while a resize or system stop is in flight.
@@ -211,7 +217,11 @@ class ScreenCaptureService : Service() {
             projection = null
         }
         thread?.quitSafely()
-        peer?.let { controller?.stopRemote(it, RemoteFeature.Screen) }
+        peer?.let { id ->
+            if (controller?.state?.value?.remoteSessions?.any {
+                it.peerId == id && it.id == sessionId && it.feature == RemoteFeature.Screen
+            } == true) controller?.stopRemote(id, RemoteFeature.Screen)
+        }
         scope.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

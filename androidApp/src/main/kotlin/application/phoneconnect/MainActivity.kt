@@ -22,6 +22,9 @@ import application.phoneconnect.connection.Controller
 import application.phoneconnect.connection.needsConnectionService
 import application.phoneconnect.files.sendSelectedFile
 import application.phoneconnect.pairing.scanPairingQrCode
+import application.phoneconnect.webcam.CameraService
+import android.content.Intent
+import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -29,6 +32,17 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: Controller
+    private var cameraPeer: String? = null
+    private var cameraRequest: String? = null
+    private var frontCamera = true
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startCamera() else {
+            cameraPeer?.let { controller.approveRemote(it, RemoteFeature.Webcam, false) }
+            cameraPeer = null
+            cameraRequest = null
+            controller.reportError("Allow camera permission to use Webcam. Your camera was not started.")
+        }
+    }
     private var capturePeer: String? = null
     private var captureRequest: String? = null
     private val capturePermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -77,6 +91,9 @@ class MainActivity : ComponentActivity() {
         fileRecipient = savedInstanceState?.getString("fileRecipient")
         capturePeer = savedInstanceState?.getString("capturePeer")
         captureRequest = savedInstanceState?.getString("captureRequest")
+        cameraPeer = savedInstanceState?.getString("cameraPeer")
+        cameraRequest = savedInstanceState?.getString("cameraRequest")
+        frontCamera = savedInstanceState?.getBoolean("frontCamera", true) ?: true
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -95,6 +112,26 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             App(controller, onScanQrCode = { scanPairingQrCode(controller) }, ensureLocalNetworkAccess = ::ensureLocalNetworkAccess,
+                onStartWebcam = { peer, front ->
+                    if (cameraPeer == null && controller.state.value.remoteSessions.none {
+                        it.feature == RemoteFeature.Webcam && it.phase == RemotePhase.Active
+                    }) {
+                        cameraPeer = peer
+                        frontCamera = front
+                        cameraRequest = controller.state.value.remoteSessions.find {
+                            it.peerId == peer && it.feature == RemoteFeature.Webcam && it.phase == RemotePhase.AwaitingConsent
+                        }?.id
+                        if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
+                        else cameraPermission.launch(android.Manifest.permission.CAMERA)
+                    } else controller.reportError("Stop the current webcam session first.")
+                },
+                onOpenUsbSettings = {
+                    try { startActivity(Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings")) }
+                    catch (_: RuntimeException) {
+                        try { startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
+                        catch (_: RuntimeException) { controller.reportError("Open Android Settings and enable USB tethering under Hotspot or Connections.") }
+                    }
+                },
                 onStartScreen = { peer ->
                     if (capturePeer == null && controller.state.value.remoteSessions.none {
                         it.feature == RemoteFeature.Screen && it.phase == RemotePhase.Active
@@ -127,6 +164,23 @@ class MainActivity : ComponentActivity() {
         outState.putString("fileRecipient", fileRecipient)
         outState.putString("capturePeer", capturePeer)
         outState.putString("captureRequest", captureRequest)
+        outState.putString("cameraPeer", cameraPeer)
+        outState.putString("cameraRequest", cameraRequest)
+        outState.putBoolean("frontCamera", frontCamera)
+    }
+
+    private fun startCamera() {
+        val peer = cameraPeer ?: return
+        val request = cameraRequest
+        cameraPeer = null
+        cameraRequest = null
+        try {
+            CameraService.start(this, peer, frontCamera, request)
+            requestConnectionNotification()
+        } catch (_: RuntimeException) {
+            controller.approveRemote(peer, RemoteFeature.Webcam, false)
+            controller.reportError("Webcam could not start. Keep Phone Connect open and try again.")
+        }
     }
 
     private fun ensureLocalNetworkAccess(action: () -> Unit) {

@@ -21,6 +21,8 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import application.phoneconnect.control.Input
 import application.phoneconnect.control.ScreenViewer
+import application.phoneconnect.webcam.VirtualCamera
+import application.phoneconnect.webcam.CameraView
 
 fun main() = application {
     val appIcon = remember {
@@ -29,12 +31,14 @@ fun main() = application {
     }
     val startup = remember { runCatching { createController(::setClipboardText, Input()) } }
     val controller = startup.getOrNull()
+    val camera = remember(controller) { controller?.let(::VirtualCamera) }
     val scope = rememberCoroutineScope()
     var pickerOpen by remember { mutableStateOf(false) }
     DisposableEffect(controller) {
         val clipboardSync = controller?.let(::ClipboardSync)
         onDispose {
             clipboardSync?.close()
+            camera?.close()
             controller?.close()
         }
     }
@@ -46,6 +50,7 @@ fun main() = application {
     ) {
         if (controller != null) {
             App(controller, qrContent = { PairingQrView(it) },
+                webcamContent = { if (camera != null) CameraView(camera, controller) },
                 onSendClipboard = { peer -> sendClipboard(controller, peer) },
                 onCopyClipboard = { text -> copyClipboard(controller, text) },
                 onSendFile = { peer ->

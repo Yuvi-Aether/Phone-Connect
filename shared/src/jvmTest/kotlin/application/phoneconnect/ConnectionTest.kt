@@ -6,7 +6,6 @@ import application.phoneconnect.control.RemoteFeature
 import application.phoneconnect.control.RemoteInput
 import application.phoneconnect.control.InputKind
 import application.phoneconnect.control.RemotePhase
-import application.phoneconnect.control.MirroringProfile
 import application.phoneconnect.connection.Controller
 import application.phoneconnect.connection.desktopCertificate
 import application.phoneconnect.connection.desktopTlsContext
@@ -43,6 +42,7 @@ class ConnectionTest {
         phoneCopyReceivedClipboard: ((String) -> Unit)? = null,
         private val beforeSave: () -> Unit = {},
         pcInput: PcInput? = null,
+        pcWebcam: Boolean = true,
     ) : AutoCloseable {
         val directory = Files.createTempDirectory("phone-connect-test").toFile()
         val pcStore = InstallationStore(File(directory, "pc"), DevicePlatform.Windows, "Test PC")
@@ -50,7 +50,8 @@ class ConnectionTest {
         val certificate = desktopCertificate(pcStore)
         val pc = Controller(pcStore, desktopTlsContext(pcStore, certificate), fingerprint(certificate.encoded), 0,
             saveDownload = { file, name -> save(file, "pc-$name") }, fileTransferEnabled = pcFiles,
-            clipboardEnabled = pcClipboard, copyReceivedClipboard = pcCopyReceivedClipboard, pcInput = pcInput)
+            clipboardEnabled = pcClipboard, copyReceivedClipboard = pcCopyReceivedClipboard, pcInput = pcInput,
+            webcamEnabled = pcWebcam)
         var phone = Controller(phoneStore, saveDownload = { file, name -> save(file, "phone-$name") },
             fileTransferEnabled = phoneFiles, clipboardEnabled = phoneClipboard,
             copyReceivedClipboard = phoneCopyReceivedClipboard)
@@ -321,23 +322,133 @@ class ConnectionTest {
     }
 
     @Test
+    fun olderPcKeepsControlWithoutOfferingWebcam() {
+        Devices(pcWebcam = false).use { devices ->
+            devices.pair()
+            val pc = devices.pcStore.id
+            await { pc in devices.phone.state.value.remotePeers }
+            assertTrue(devices.phone.state.value.webcamPeers.isEmpty())
+            devices.phone.startWebcam(pc)
+            assertTrue(devices.phone.state.value.remoteSessions.isEmpty())
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+        }
+    }
+
+    @Test
+    fun changingNetworkAddressPreservesTrustAndRejectsPublicAddresses() {
+        Devices().use { devices ->
+            devices.pair()
+            devices.phone.setWebcamCamera(false)
+            devices.phone.setWebcamMirrored(true)
+            val pc = devices.pcStore.id
+            devices.phone.disconnect(pc)
+            await { !connected(devices.pc) && !connected(devices.phone) }
+            devices.phone.connectToAddress(pc, "8.8.8.8")
+            assertTrue(devices.phone.state.value.message!!.contains("local IPv4"))
+            devices.phone.connectToAddress(pc, "127.0.0.1")
+            await { connected(devices.pc) && connected(devices.phone) }
+            assertEquals(1, devices.phone.state.value.trustedDevices.size)
+            assertEquals(null, devices.pc.state.value.incomingDevice)
+            assertEquals(false, devices.phone.state.value.webcamFrontCamera)
+            assertEquals(true, devices.phone.state.value.webcamMirrored)
+        }
+    }
+
+    @Test
+    fun changingWebcamLensAndMirrorKeepsTheAuthorizedSession() {
+        Devices().use { devices ->
+            devices.pair()
+            val pc = devices.pcStore.id
+            val phone = devices.phoneStore.id
+            devices.phone.startWebcam(pc)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            val id = devices.phone.state.value.remoteSessions.single().id
+            repeat(3) {
+                devices.phone.setWebcamCamera(false)
+                assertTrue(devices.phone.state.value.webcamSwitchingCamera)
+                devices.phone.webcamCameraReady(true, 60)
+                assertTrue(devices.phone.state.value.webcamSwitchingCamera, "A stale camera callback must not finish a switch")
+                devices.phone.webcamCameraReady(false, 30)
+                assertFalse(devices.phone.state.value.webcamSwitchingCamera)
+                devices.phone.setWebcamMirrored(true)
+                devices.phone.sendWebcamFrame(pc, byteArrayOf(42), id)
+                await { devices.pc.state.value.webcamFrames[phone]?.contentEquals(byteArrayOf(42)) == true }
+                devices.phone.setWebcamCamera(true)
+                devices.phone.webcamCameraReady(true, 60)
+                devices.phone.setWebcamMirrored(false)
+                assertEquals(id, devices.phone.state.value.remoteSessions.single().id)
+                assertEquals(id, devices.pc.state.value.remoteSessions.single().id)
+            }
+        }
+    }
+
+    @Test
+    fun webcamNeedsConsentAndStopsOnDisconnect() {
+        Devices().use { devices ->
+            devices.pair()
+            val pc = devices.pcStore.id
+            val phone = devices.phoneStore.id
+            await { pc in devices.phone.state.value.webcamPeers }
+            devices.pc.requestRemote(phone, RemoteFeature.Webcam)
+            await { devices.phone.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+            devices.phone.sendWebcamFrame(pc, byteArrayOf(1), devices.phone.state.value.remoteSessions.single().id)
+            assertTrue(devices.pc.state.value.webcamFrames.isEmpty())
+            devices.phone.startWebcam(pc)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            devices.phone.sendWebcamFrame(pc, byteArrayOf(4, 5, 6), devices.phone.state.value.remoteSessions.single().id)
+            await { devices.pc.state.value.webcamFrames[phone]?.contentEquals(byteArrayOf(4, 5, 6)) == true }
+            devices.pc.stopRemote(phone, RemoteFeature.Webcam)
+            await { devices.phone.state.value.remoteSessions.isEmpty() }
+            assertTrue(devices.pc.state.value.webcamFrames.isEmpty())
+            devices.phone.startWebcam(pc)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            devices.phone.disconnect(pc)
+            await { devices.pc.state.value.remoteSessions.isEmpty() }
+            assertTrue(devices.pc.state.value.webcamFrames.isEmpty())
+        }
+    }
+
+    @Test
+    fun onlyOnePhoneCanOwnTheWindowsWebcam() {
+        Devices().use { devices ->
+            devices.pair()
+            val pc = devices.pcStore.id
+            devices.phone.startWebcam(pc)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            val store = InstallationStore(File(devices.directory, "second-camera"), DevicePlatform.Android, "Second camera")
+            val second = Controller(store)
+            try {
+                second.scanPairingCode(devices.invitation().encode())
+                second.confirmScannedDevice()
+                await { devices.pc.state.value.incomingDevice?.id == store.id }
+                devices.pc.approveIncomingDevice(true)
+                await { pc in second.state.value.webcamPeers }
+                second.startWebcam(pc)
+                await { second.state.value.message?.startsWith("Request declined.") == true }
+                assertEquals(devices.phoneStore.id, devices.pc.state.value.remoteSessions.single().peerId)
+                devices.phone.stopRemote(pc, RemoteFeature.Webcam)
+                await { devices.pc.state.value.remoteSessions.isEmpty() }
+                second.startWebcam(pc)
+                await { devices.pc.state.value.remoteSessions.singleOrNull()?.peerId == store.id }
+            } finally { second.close() }
+        }
+    }
+
+    @Test
     fun screenRequestRequiresPhoneConsentAndClearsFramesOnStop() {
         Devices().use { devices ->
             devices.pair()
             val pc = devices.pcStore.id
             val phone = devices.phoneStore.id
             await { pc in devices.phone.state.value.remotePeers }
-            devices.phone.setMirroringProfile(MirroringProfile.LowLatency)
-            await { devices.phone.state.value.mirroringProfile == MirroringProfile.LowLatency }
-            assertEquals(MirroringProfile.LowLatency, devices.phone.state.value.mirroringProfile)
-            assertEquals(MirroringProfile.LowLatency, devices.phoneStore.mirroringProfile())
             devices.pc.requestRemote(phone, RemoteFeature.Screen)
             await { devices.phone.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
-            devices.phone.sendScreenFrame(pc, byteArrayOf(1, 2, 3))
+            devices.phone.sendScreenFrame(pc, byteArrayOf(1, 2, 3), devices.phone.state.value.remoteSessions.single().id)
             assertTrue(devices.pc.state.value.screenFrames.isEmpty())
             devices.phone.startScreen(pc)
             await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
-            devices.phone.sendScreenFrame(pc, byteArrayOf(4, 5, 6))
+            devices.phone.sendScreenFrame(pc, byteArrayOf(4, 5, 6), devices.phone.state.value.remoteSessions.single().id)
             await { devices.pc.state.value.screenFrames[phone]?.contentEquals(byteArrayOf(4, 5, 6)) == true }
             devices.pc.stopRemote(phone, RemoteFeature.Screen)
             await { devices.phone.state.value.remoteSessions.isEmpty() }

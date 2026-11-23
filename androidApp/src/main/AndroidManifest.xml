@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
+    <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <!-- Required by Android for a foreground service that communicates over the local network. -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -25,6 +28,8 @@
             android:foregroundServiceType="connectedDevice" android:stopWithTask="false"/>
         <service android:name=".control.ScreenCaptureService" android:exported="false"
             android:foregroundServiceType="mediaProjection" android:stopWithTask="true"/>
+        <service android:name=".webcam.CameraService" android:exported="false"
+            android:foregroundServiceType="camera" android:stopWithTask="true"/>
         <activity
                 android:exported="true"
                 android:name=".MainActivity">

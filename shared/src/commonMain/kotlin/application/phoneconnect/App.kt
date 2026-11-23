@@ -55,6 +55,7 @@ import application.phoneconnect.control.ControlScreen
 import application.phoneconnect.control.MirroringTab
 import application.phoneconnect.control.RemoteFeature
 import application.phoneconnect.control.RemotePhase
+import application.phoneconnect.webcam.WebcamTab
 
 @Composable
 fun App(
@@ -66,6 +67,9 @@ fun App(
     onSendClipboard: (String) -> Unit = {},
     onCopyClipboard: (String) -> Unit = {},
     onStartScreen: (String) -> Unit = {},
+    onStartWebcam: (String, Boolean) -> Unit = { _, _ -> },
+    onOpenUsbSettings: () -> Unit = {},
+    webcamContent: @Composable () -> Unit = {},
 ) {
     val state by controller.state.collectAsState()
     val dark = when (state.theme) {
@@ -105,6 +109,7 @@ fun App(
                         val feature = when (item) {
                             AppTab.Control -> RemoteFeature.Control
                             AppTab.Screen -> RemoteFeature.Screen
+                            AppTab.Webcam -> RemoteFeature.Webcam
                             else -> null
                         }
                         val pending = state.remoteSessions.count { it.feature == feature && it.phase == RemotePhase.AwaitingConsent }
@@ -116,6 +121,8 @@ fun App(
                     ControlTab(state, controller)
                 } else if (tab == AppTab.Screen) {
                     MirroringTab(state, controller, onStartScreen)
+                } else if (tab == AppTab.Webcam) {
+                    WebcamTab(state, controller, onStartWebcam, webcamContent)
                 } else {
                     ClipboardHistory(state.clipboardHistory, onCopyClipboard,
                         controller::dismissClipboard, controller::clearClipboardHistory)
@@ -222,10 +229,19 @@ fun App(
                         }
                     }
                     Text("Trusted devices", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+                    if (tab == AppTab.Devices) {
+                        if (state.device.platform == DevicePlatform.Android) {
+                            TextButton(onOpenUsbSettings) { Text("USB tethering settings") }
+                        } else {
+                            Text("PC network addresses: ${state.localAddresses.joinToString()}",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground)
+                        }
+                    }
                     if (state.trustedDevices.isEmpty()) Text("No paired devices yet.", color = MaterialTheme.colorScheme.onBackground)
                     if (state.busy) Text("Connecting… Approve the phone on the PC if prompted.", color = MaterialTheme.colorScheme.onBackground)
                     state.trustedDevices.forEach { trusted ->
                         val connection = state.connections.find { it.deviceId == trusted.identity.id }
+                        var address by remember(trusted.identity.id) { mutableStateOf("") }
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(trusted.identity.name, style = MaterialTheme.typography.titleMedium)
@@ -255,7 +271,15 @@ fun App(
                                     }
                                     OutlinedButton({ controller.disconnect(trusted.identity.id) }) { Text("Disconnect") }
                                 } else if (state.device.platform == DevicePlatform.Android) {
-                                    Button({ ensureLocalNetworkAccess { controller.connect(trusted.identity.id) } },
+                                    if (tab == AppTab.Devices) {
+                                        OutlinedTextField(address, { address = it.take(15) }, singleLine = true,
+                                            label = { Text("PC network address (optional)") },
+                                            placeholder = { Text(trusted.endpoint?.host.orEmpty()) }, modifier = Modifier.fillMaxWidth())
+                                    }
+                                    Button({ ensureLocalNetworkAccess {
+                                        if (address.isBlank()) controller.connect(trusted.identity.id)
+                                        else controller.connectToAddress(trusted.identity.id, address)
+                                    } },
                                         enabled = !state.busy && !state.findingPc) { Text("Connect") }
                                 } else Text(
                                     "Reconnect from the phone. If this PC is missing from the phone’s trusted devices, create a new pairing code."
@@ -302,4 +326,4 @@ fun App(
     }
 }
 
-private enum class AppTab { Devices, Control, Screen, Settings }
+private enum class AppTab { Devices, Control, Screen, Webcam, Settings }

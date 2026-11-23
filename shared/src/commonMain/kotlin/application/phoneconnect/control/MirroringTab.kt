@@ -2,12 +2,10 @@ package application.phoneconnect.control
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -26,6 +24,8 @@ fun MirroringTab(state: PairingState, controller: PhoneConnectController, onStar
     val connected = state.connections.filter { it.status == ConnectionStatus.Connected }.map { it.deviceId }.toSet()
     val peers = state.trustedDevices.filter { it.identity.id in connected }
     Text("Screen mirroring", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
+    Text("Frame rate: Automatic · Up to 60 fps", style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onBackground)
     if (peers.isEmpty()) Text("Connect a trusted device from Devices to start.", color = MaterialTheme.colorScheme.onBackground)
     peers.forEach { peer ->
         Card(Modifier.fillMaxWidth()) {
@@ -36,16 +36,6 @@ fun MirroringTab(state: PairingState, controller: PhoneConnectController, onStar
                     return@Column
                 }
                 val screen = state.remoteSessions.find { it.peerId == peer.identity.id && it.feature == RemoteFeature.Screen }
-                if (phone) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(state.mirroringProfile == MirroringProfile.Balanced,
-                            { controller.setMirroringProfile(MirroringProfile.Balanced) }, { Text("Balanced") })
-                        FilterChip(state.mirroringProfile == MirroringProfile.LowLatency,
-                            { controller.setMirroringProfile(MirroringProfile.LowLatency) }, { Text("Low latency") })
-                    }
-                    Text("Balanced: 15 fps · Low latency: 30 fps", style = MaterialTheme.typography.bodySmall)
-                    Text("Use Low latency on 5 GHz Wi-Fi or USB tethering. Choose the PC’s USB network address for wired mirroring.")
-                }
                 when (screen?.phase) {
                     RemotePhase.AwaitingConsent -> {
                         Text("${peer.identity.name} wants to view your phone screen. Android will ask what to share.")

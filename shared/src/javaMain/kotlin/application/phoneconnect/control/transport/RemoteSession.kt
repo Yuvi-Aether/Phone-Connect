@@ -28,18 +28,22 @@ internal class RemoteSession(
     private val output: DataOutputStream,
     private val parent: CoroutineScope,
     private val publish: (RemoteFeature, RemoteSessionState?) -> Unit,
-    private val frameReceived: (ByteArray) -> Unit,
+    private val frameReceived: (RemoteFeature, ByteArray) -> Unit,
     private val canControlAutomatically: () -> Boolean,
     private val claimInput: () -> Boolean,
     private val releaseInput: () -> Unit,
     private val applyInput: (RemoteInput) -> Unit,
     private val report: (String) -> Unit,
+    val webcamEnabled: Boolean = false,
+    private val claimWebcam: () -> Boolean = { true },
+    private val releaseWebcam: () -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob(parent.coroutineContext[kotlinx.coroutines.Job]) + Dispatchers.IO)
     private val states = mutableMapOf<RemoteFeature, RemoteSessionState>()
     private val commands = Channel<DataOutputStream.() -> Unit>(64)
     private val inputQueue = Channel<Pair<String, RemoteInput>>(64)
     private val frames = Channel<Pair<String, ByteArray>>(Channel.CONFLATED)
+    private val cameraFrames = Channel<Pair<String, ByteArray>>(Channel.CONFLATED)
     @Volatile private var closed = false
 
     init {
@@ -54,6 +58,15 @@ internal class RemoteSession(
                     writeInt(input.x)
                     writeInt(input.y)
                     writeUTF(input.text)
+                }
+            }
+        }
+        scope.launch {
+            for ((id, frame) in cameraFrames) {
+                if (active(RemoteFeature.Webcam)?.id == id) send {
+                    writeUTF("WEBCAM_FRAME")
+                    writeUTF(id)
+                    writeBlock(frame)
                 }
             }
         }
@@ -79,6 +92,7 @@ internal class RemoteSession(
     @Synchronized
     fun request(feature: RemoteFeature) {
         if (closed || states.containsKey(feature)) return
+        if (feature == RemoteFeature.Webcam && !webcamEnabled) return
         if ((feature == RemoteFeature.Control) != (platform == DevicePlatform.Android)) return
         val state = RemoteSessionState(peerId, feature, UUID.randomUUID().toString(), RemotePhase.Requesting)
         update(feature, state)
@@ -113,15 +127,24 @@ internal class RemoteSession(
 
     @Synchronized
     fun startScreen() {
+        startVideo(RemoteFeature.Screen)
+    }
+
+    @Synchronized
+    fun startWebcam() {
+        if (webcamEnabled) startVideo(RemoteFeature.Webcam)
+    }
+
+    private fun startVideo(feature: RemoteFeature) {
         if (closed || platform != DevicePlatform.Android) return
-        val state = states[RemoteFeature.Screen]
+        val state = states[feature]
         if (state?.phase == RemotePhase.AwaitingConsent) {
-            approve(RemoteFeature.Screen, true)
+            approve(feature, true)
         } else if (state == null) {
-            val offer = RemoteSessionState(peerId, RemoteFeature.Screen, UUID.randomUUID().toString(), RemotePhase.Active)
-            update(RemoteFeature.Screen, offer)
+            val offer = RemoteSessionState(peerId, feature, UUID.randomUUID().toString(), RemotePhase.Active)
+            update(feature, offer)
             enqueue {
-                writeUTF("SCREEN_START")
+                writeUTF(if (feature == RemoteFeature.Screen) "SCREEN_START" else "WEBCAM_START")
                 writeUTF(offer.id)
             }
         }
@@ -131,6 +154,7 @@ internal class RemoteSession(
     fun stop(feature: RemoteFeature) {
         val state = states[feature] ?: return
         if (feature == RemoteFeature.Control && platform == DevicePlatform.Windows) releaseInput()
+        if (feature == RemoteFeature.Webcam && platform == DevicePlatform.Windows) releaseWebcam()
         update(feature, null)
         enqueue {
             writeUTF("REMOTE_STOP")
@@ -148,16 +172,25 @@ internal class RemoteSession(
         }
     }
 
-    fun sendFrame(frame: ByteArray) {
+    fun sendFrame(frame: ByteArray, sessionId: String) {
         if (platform != DevicePlatform.Android || frame.size !in 1..MAX_SCREEN_BYTES) return
         val state = active(RemoteFeature.Screen) ?: return
+        if (state.id != sessionId) return
         frames.trySend(state.id to frame)
+    }
+
+    fun sendWebcamFrame(frame: ByteArray, sessionId: String) {
+        if (!webcamEnabled || platform != DevicePlatform.Android || frame.size !in 1..MAX_SCREEN_BYTES) return
+        val state = active(RemoteFeature.Webcam) ?: return
+        if (state.id != sessionId) return
+        cameraFrames.trySend(state.id to frame)
     }
 
     fun handle(command: String, input: DataInputStream): Boolean {
         when (command) {
             "REMOTE_REQUEST" -> {
                 val feature = RemoteFeature.valueOf(input.readUTF())
+                require(feature != RemoteFeature.Webcam || webcamEnabled)
                 val id = readId(input)
                 require((feature == RemoteFeature.Control) == (platform == DevicePlatform.Windows))
                 synchronized(this) {
@@ -182,9 +215,13 @@ internal class RemoteSession(
                     val state = states[feature]
                     if (state?.id == id) {
                         if (command == "REMOTE_ACCEPT" && state.phase == RemotePhase.Requesting) {
-                            update(feature, state.copy(phase = RemotePhase.Active))
+                            if (feature == RemoteFeature.Webcam && !claimWebcam()) {
+                                stop(feature)
+                                report("Another phone is using the webcam. Stop that session first.")
+                            } else update(feature, state.copy(phase = RemotePhase.Active))
                         } else if (command != "REMOTE_ACCEPT") {
                             if (feature == RemoteFeature.Control && platform == DevicePlatform.Windows) releaseInput()
+                            if (feature == RemoteFeature.Webcam && platform == DevicePlatform.Windows) releaseWebcam()
                             update(feature, null)
                             if (command == "REMOTE_REJECT") report("Request declined. You can try again from ${feature.name}.")
                         }
@@ -204,21 +241,31 @@ internal class RemoteSession(
                     }
                 }
             }
-            "SCREEN_START" -> {
+            "SCREEN_START", "WEBCAM_START" -> {
+                val feature = if (command == "SCREEN_START") RemoteFeature.Screen else RemoteFeature.Webcam
+                require(feature != RemoteFeature.Webcam || webcamEnabled)
                 val id = readId(input)
                 require(platform == DevicePlatform.Windows)
                 synchronized(this) {
                     if (closed) return true
-                    if (states[RemoteFeature.Screen] == null) {
-                        update(RemoteFeature.Screen, RemoteSessionState(peerId, RemoteFeature.Screen, id, RemotePhase.Active))
+                    if (states[feature] == null) {
+                        if (feature == RemoteFeature.Webcam && !claimWebcam()) {
+                            enqueue {
+                                writeUTF("REMOTE_REJECT")
+                                writeUTF(feature.name)
+                                writeUTF(id)
+                            }
+                        } else update(feature, RemoteSessionState(peerId, feature, id, RemotePhase.Active))
                     }
                 }
             }
-            "SCREEN_FRAME" -> {
+            "SCREEN_FRAME", "WEBCAM_FRAME" -> {
+                val feature = if (command == "SCREEN_FRAME") RemoteFeature.Screen else RemoteFeature.Webcam
+                require(feature != RemoteFeature.Webcam || webcamEnabled)
                 val id = readId(input)
                 val frame = input.readBlock(MAX_SCREEN_BYTES)
                 synchronized(this) {
-                    if (!closed && platform == DevicePlatform.Windows && active(RemoteFeature.Screen)?.id == id) frameReceived(frame)
+                    if (!closed && platform == DevicePlatform.Windows && active(feature)?.id == id) frameReceived(feature, frame)
                 }
             }
             else -> return false
@@ -252,10 +299,12 @@ internal class RemoteSession(
         if (closed) return
         closed = true
         if (platform == DevicePlatform.Windows && active(RemoteFeature.Control) != null) releaseInput()
+        if (platform == DevicePlatform.Windows && active(RemoteFeature.Webcam) != null) releaseWebcam()
         states.keys.toList().forEach { update(it, null) }
         commands.close()
         inputQueue.close()
         frames.close()
+        cameraFrames.close()
         scope.cancel()
     }
 
