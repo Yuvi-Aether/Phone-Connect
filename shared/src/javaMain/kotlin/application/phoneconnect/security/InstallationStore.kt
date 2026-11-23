@@ -2,9 +2,10 @@ package application.phoneconnect.security
 
 import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
-import application.phoneconnect.model.LanEndpoint
+import application.phoneconnect.model.Endpoint
 import application.phoneconnect.model.TrustedDevice
 import application.phoneconnect.pairing.ThemePreference
+import application.phoneconnect.control.MirroringProfile
 import java.io.File
 import java.io.FileOutputStream
 import java.security.KeyFactory
@@ -91,14 +92,23 @@ class InstallationStore(val directory: File, private val platform: DevicePlatfor
     }
 
     @Synchronized
+    fun mirroringProfile(): MirroringProfile = MirroringProfile.valueOf(preferences.getProperty("mirroringProfile", "Balanced"))
+
+    @Synchronized
+    fun setMirroringProfile(profile: MirroringProfile) {
+        preferences.setProperty("mirroringProfile", profile.name)
+        write("preferences.properties", preferences)
+    }
+
+    @Synchronized
     fun trustedDevices(): List<TrustedDevice> {
         val data = read("trusted.properties")
         return data.getProperty("ids", "").split(',').filter(String::isNotEmpty).map { id ->
             fun field(name: String): String = data.getProperty("$id.$name") ?: error("Trusted device data is damaged")
             TrustedDevice(DeviceIdentity(id, field("name"), DevicePlatform.valueOf(field("platform"))),
                 field("key"), data.getProperty("$id.fingerprint"),
-                data.getProperty("$id.host")?.let { LanEndpoint(it, field("port").toInt()) },
-                field("pairedAt").toLong())
+                data.getProperty("$id.host")?.let { Endpoint(it, field("port").toInt()) },
+                field("pairedAt").toLong(), data.getProperty("$id.alwaysAllowControl")?.toBooleanStrictOrNull() == true)
         }
     }
 
@@ -117,6 +127,7 @@ class InstallationStore(val directory: File, private val platform: DevicePlatfor
             field("platform", device.identity.platform.name)
             field("key", device.publicKey)
             field("pairedAt", device.pairedAtEpochMillis.toString())
+            field("alwaysAllowControl", device.alwaysAllowControl.toString())
             device.certificateFingerprint?.let { field("fingerprint", it) }
             device.endpoint?.let {
                 field("host", it.host)

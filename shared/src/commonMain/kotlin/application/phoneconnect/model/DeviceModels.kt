@@ -15,7 +15,7 @@ data class DeviceIdentity(val id: String, val name: String, val platform: Device
     }
 }
 
-data class LanEndpoint(val host: String, val port: Int) {
+data class Endpoint(val host: String, val port: Int) {
     init {
         val parts = host.split('.')
         require(parts.size == 4 && parts.all {
@@ -34,16 +34,17 @@ data class TrustedDevice(
     val identity: DeviceIdentity,
     val publicKey: String,
     val certificateFingerprint: String?,
-    val endpoint: LanEndpoint?,
+    val endpoint: Endpoint?,
     val pairedAtEpochMillis: Long,
+    val alwaysAllowControl: Boolean = false,
 )
 
-enum class ConnectionMethod { LocalWifi }
+enum class ConnectionMethod { LocalNetwork }
 enum class ConnectionStatus { Connecting, Connected, Disconnected }
 
 data class ConnectionState(
     val deviceId: String,
     val status: ConnectionStatus,
-    val method: ConnectionMethod = ConnectionMethod.LocalWifi,
+    val method: ConnectionMethod = ConnectionMethod.LocalNetwork,
     val detail: String = "",
 )

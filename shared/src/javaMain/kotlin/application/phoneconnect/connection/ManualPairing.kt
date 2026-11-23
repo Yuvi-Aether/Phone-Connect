@@ -1,6 +1,6 @@
 package application.phoneconnect.connection
 
-import application.phoneconnect.model.LanEndpoint
+import application.phoneconnect.model.Endpoint
 import application.phoneconnect.pairing.PAIRING_CODE_ALPHABET
 import application.phoneconnect.pairing.PAIRING_CODE_LENGTH
 import application.phoneconnect.pairing.PairingPayload
@@ -43,7 +43,7 @@ internal class ManualInvitation(val payload: PairingPayload) {
 }
 
 internal fun lookupPairingOffer(
-    endpoint: LanEndpoint,
+    endpoint: Endpoint,
     code: String,
     now: () -> Long,
     trackSocket: (SSLSocket, Boolean) -> Unit,

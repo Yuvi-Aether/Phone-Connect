@@ -15,6 +15,8 @@ import androidx.core.app.NotificationCompat
 import application.phoneconnect.MainActivity
 import application.phoneconnect.PhoneConnectApplication
 import application.phoneconnect.R
+import application.phoneconnect.control.RemoteFeature
+import application.phoneconnect.control.RemotePhase
 import application.phoneconnect.model.ConnectionStatus
 import application.phoneconnect.pairing.PairingState
 import kotlinx.coroutines.CoroutineScope
@@ -84,8 +86,12 @@ class ConnectionService : Service() {
         val peers = state.connections.filter { it.status == ConnectionStatus.Connected }.map { connection ->
             state.trustedDevices.find { it.identity.id == connection.deviceId }?.identity?.name ?: "device"
         }
+        val sharing = state.remoteSessions.filter { it.phase == RemotePhase.Active }.map {
+            if (it.feature == RemoteFeature.Control) "PC control active" else "Screen sharing active"
+        }.distinct().joinToString(" · ")
+        val connection = if (peers.isEmpty()) "Connecting to your device…" else "Connected to ${peers.joinToString()}"
         return ConnectionNotification(state.needsConnectionService(),
-            if (peers.isEmpty()) "Connecting to your device…" else "Connected to ${peers.joinToString()}", peers.isNotEmpty())
+            if (sharing.isEmpty()) connection else "$sharing · $connection", peers.isNotEmpty())
     }
 
     private fun notification(text: String, canDisconnect: Boolean): Notification {

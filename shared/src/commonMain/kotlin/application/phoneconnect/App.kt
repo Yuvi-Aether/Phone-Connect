@@ -2,6 +2,7 @@ package application.phoneconnect
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,6 +50,11 @@ import application.phoneconnect.pairing.PAIRING_CODE_LENGTH
 import application.phoneconnect.pairing.formatPairingCode
 import application.phoneconnect.pairing.isShortPairingCode
 import application.phoneconnect.pairing.normalizePairingCode
+import application.phoneconnect.control.ControlTab
+import application.phoneconnect.control.ControlScreen
+import application.phoneconnect.control.MirroringTab
+import application.phoneconnect.control.RemoteFeature
+import application.phoneconnect.control.RemotePhase
 
 @Composable
 fun App(
@@ -59,6 +65,7 @@ fun App(
     onSendFile: (String) -> Unit = {},
     onSendClipboard: (String) -> Unit = {},
     onCopyClipboard: (String) -> Unit = {},
+    onStartScreen: (String) -> Unit = {},
 ) {
     val state by controller.state.collectAsState()
     val dark = when (state.theme) {
@@ -67,7 +74,7 @@ fun App(
         ThemePreference.Dark -> true
     }
     MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-        var settings by remember { mutableStateOf(false) }
+        var tab by remember { mutableStateOf(AppTab.Devices) }
         var host by remember { mutableStateOf("") }
         var name by remember(state.device.name) { mutableStateOf(state.device.name) }
         var manualCode by remember { mutableStateOf("") }
@@ -75,6 +82,7 @@ fun App(
         var showManual by remember { mutableStateOf(false) }
         var showAddress by remember { mutableStateOf(false) }
         val scrollState = rememberScrollState()
+        LaunchedEffect(tab) { scrollState.scrollTo(0) }
         val newestTransferId = state.transfers.lastOrNull()?.request?.id
         LaunchedEffect(newestTransferId) {
             if (newestTransferId != null) scrollState.animateScrollTo(0)
@@ -85,149 +93,176 @@ fun App(
         LaunchedEffect(state.localAddresses) {
             if (host !in state.localAddresses) host = state.localAddresses.firstOrNull().orEmpty()
         }
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeContentPadding()
-            .padding(24.dp).verticalScroll(scrollState), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Phone Connect", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
-            Text(state.device.name, color = MaterialTheme.colorScheme.onBackground)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilterChip(!settings, { settings = false }, { Text("Devices") })
-                FilterChip(settings, { settings = true }, { Text("Settings") })
-            }
-            state.message?.let { message -> Card(Modifier.fillMaxWidth()) { Text(message, Modifier.padding(16.dp)) } }
-            ClipboardHistory(state.clipboardHistory, onCopyClipboard,
-                controller::dismissClipboard, controller::clearClipboardHistory)
-            state.transfers.asReversed().forEach { transfer ->
-                TransferCard(transfer) { controller.cancelTransfer(transfer.request.id) }
-            }
-            if (settings) {
-                Text("Appearance", color = MaterialTheme.colorScheme.onBackground)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemePreference.entries.forEach { theme ->
-                        FilterChip(state.theme == theme, { controller.setTheme(theme) }, { Text(theme.name) })
+        if (tab == AppTab.Control && state.device.platform == DevicePlatform.Android) {
+            ControlScreen(state, controller, onBack = { tab = AppTab.Devices }, onOpenScreen = { tab = AppTab.Screen })
+        } else {
+            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeContentPadding()
+                .padding(24.dp).verticalScroll(scrollState), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("Phone Connect", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
+                Text(state.device.name, color = MaterialTheme.colorScheme.onBackground)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppTab.entries.forEach { item ->
+                        val feature = when (item) {
+                            AppTab.Control -> RemoteFeature.Control
+                            AppTab.Screen -> RemoteFeature.Screen
+                            else -> null
+                        }
+                        val pending = state.remoteSessions.count { it.feature == feature && it.phase == RemotePhase.AwaitingConsent }
+                        FilterChip(tab == item, { tab = item }, { Text(if (pending == 0) item.name else "${item.name} ($pending)") })
                     }
                 }
-                OutlinedTextField(name, { name = it.take(64) }, label = { Text("Device name") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth())
-                Button({ controller.rename(name) }, enabled = name.isNotBlank()) { Text("Save name") }
-                Text(if (state.device.platform == DevicePlatform.Windows)
-                    "Copy text on this PC to sync it to connected phones. Phone Connect can stay minimized."
-                    else "To send text from this phone, open Phone Connect and tap Send clipboard.",
-                    color = MaterialTheme.colorScheme.onBackground)
-                if (state.device.platform == DevicePlatform.Windows) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Sync PC clipboard to phone", Modifier.weight(1f),
+                state.message?.let { message -> Card(Modifier.fillMaxWidth()) { Text(message, Modifier.padding(16.dp)) } }
+                if (tab == AppTab.Control) {
+                    ControlTab(state, controller)
+                } else if (tab == AppTab.Screen) {
+                    MirroringTab(state, controller, onStartScreen)
+                } else {
+                    ClipboardHistory(state.clipboardHistory, onCopyClipboard,
+                        controller::dismissClipboard, controller::clearClipboardHistory)
+                    state.transfers.asReversed().forEach { transfer ->
+                        TransferCard(transfer) { controller.cancelTransfer(transfer.request.id) }
+                    }
+                    if (tab == AppTab.Settings) {
+                        Text("Appearance", color = MaterialTheme.colorScheme.onBackground)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ThemePreference.entries.forEach { theme ->
+                                FilterChip(state.theme == theme, { controller.setTheme(theme) }, { Text(theme.name) })
+                            }
+                        }
+                        OutlinedTextField(name, { name = it.take(64) }, label = { Text("Device name") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth())
+                        Button({ controller.rename(name) }, enabled = name.isNotBlank()) { Text("Save name") }
+                        Text(if (state.device.platform == DevicePlatform.Windows)
+                            "Copy text on this PC to sync it to connected phones. Phone Connect can stay minimized."
+                            else "To send text from this phone, open Phone Connect and tap Send clipboard.",
                             color = MaterialTheme.colorScheme.onBackground)
-                        Switch(state.syncClipboardToPhone, controller::setSyncClipboardToPhone,
-                            Modifier.semantics { contentDescription = "Sync PC clipboard to phone" })
-                    }
-                    Text("Sync starts with your next copy. It sends new text copied in other Windows apps to connected phones.",
-                        color = MaterialTheme.colorScheme.onBackground)
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Automatically copy received text", Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.onBackground)
-                    Switch(state.autoCopyClipboard, controller::setAutoCopyClipboard,
-                        Modifier.semantics { contentDescription = "Automatically copy received text" })
-                }
-                Text(if (state.device.platform == DevicePlatform.Android)
-                    "While connected, text is ready to paste in other apps. A connection notification keeps receiving active in the background."
-                    else "While connected, text is ready to paste in other apps. Keep Phone Connect running or minimized.",
-                    color = MaterialTheme.colorScheme.onBackground)
-                Text("The latest five received items stay in clipboard history until you remove them or restart the app.",
-                    color = MaterialTheme.colorScheme.onBackground)
-                Text("Camera, screen capture and PC control are not active.",
-                    color = MaterialTheme.colorScheme.onBackground)
-            } else {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Pair a device", style = MaterialTheme.typography.titleLarge)
-                        Text("Connect your phone and PC to the same local Wi-Fi network. Confirm the device on both screens.")
                         if (state.device.platform == DevicePlatform.Windows) {
-                            Text("PC address")
-                            state.localAddresses.forEach { address ->
-                                FilterChip(host == address, { host = address }, { Text(address) })
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Sync PC clipboard to phone", Modifier.weight(1f),
+                                    color = MaterialTheme.colorScheme.onBackground)
+                                Switch(state.syncClipboardToPhone, controller::setSyncClipboardToPhone,
+                                    Modifier.semantics { contentDescription = "Sync PC clipboard to phone" })
                             }
-                            if (state.localAddresses.isEmpty()) Text("Waiting for a local network address…")
-                            Button({ controller.createPairingCode(host) }, enabled = host.isNotEmpty()) { Text("Create pairing code") }
-                            state.offer?.let { offer ->
-                                state.manualCode?.let { code ->
-                                    Text("Pairing code", style = MaterialTheme.typography.labelLarge)
-                                    Text(formatPairingCode(code), style = MaterialTheme.typography.headlineMedium,
-                                        fontFamily = FontFamily.Monospace)
-                                }
-                                Text("Enter the code on your phone or scan the QR below. Both expire after two minutes.")
-                                qrContent(offer.encode())
-                                Text("PC identity: ${offer.device.id.take(8)} · ${offer.certificateFingerprint.take(12)}")
-                            }
-                            Text("If the phone cannot connect, allow Phone Connect through Windows Firewall on private networks.")
-                        } else {
-                            Button(onScanQrCode, enabled = !state.busy && !state.findingPc) { Text("Scan PC QR code") }
-                            TextButton({ showManual = !showManual }) { Text("Enter pairing code") }
-                            if (showManual) {
-                                OutlinedTextField(manualCode, {
-                                    manualCode = normalizePairingCode(it).take(PAIRING_CODE_LENGTH)
-                                }, label = { Text("12-character pairing code") }, singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        capitalization = KeyboardCapitalization.Characters,
-                                        autoCorrectEnabled = false,
-                                    ),
-                                    enabled = !state.findingPc, modifier = Modifier.fillMaxWidth())
-                                TextButton({
-                                    showAddress = !showAddress
-                                    if (!showAddress) manualAddress = ""
-                                }, enabled = !state.findingPc) {
-                                    Text(if (showAddress) "Find PC automatically" else "Enter PC address instead")
-                                }
-                                if (showAddress) {
-                                    OutlinedTextField(manualAddress, { manualAddress = it.take(15) },
-                                        label = { Text("PC address shown on Windows") }, singleLine = true,
-                                        enabled = !state.findingPc, modifier = Modifier.fillMaxWidth())
-                                }
-                                OutlinedButton({
-                                    val code = manualCode
-                                    val address = manualAddress
-                                    ensureLocalNetworkAccess { controller.findPcByCode(code, address) }
-                                }, enabled = isShortPairingCode(manualCode) && !state.busy && !state.findingPc &&
-                                    (!showAddress || manualAddress.isNotBlank())) {
-                                    Text(if (state.findingPc) "Finding PC…" else "Find PC")
+                            Text("Sync starts with your next copy. It sends new text copied in other Windows apps to connected phones.",
+                                color = MaterialTheme.colorScheme.onBackground)
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Automatically copy received text", Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.onBackground)
+                            Switch(state.autoCopyClipboard, controller::setAutoCopyClipboard,
+                                Modifier.semantics { contentDescription = "Automatically copy received text" })
+                        }
+                        Text(if (state.device.platform == DevicePlatform.Android)
+                            "While connected, text is ready to paste in other apps. A connection notification keeps receiving active in the background."
+                            else "While connected, text is ready to paste in other apps. Keep Phone Connect running or minimized.",
+                            color = MaterialTheme.colorScheme.onBackground)
+                        Text("The latest five received items stay in clipboard history until you remove them or restart the app.",
+                            color = MaterialTheme.colorScheme.onBackground)
+                        Text("PC control is in Control. Screen sharing is in Screen.",
+                            color = MaterialTheme.colorScheme.onBackground)
+                    } else {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Pair a device", style = MaterialTheme.typography.titleLarge)
+                            Text("Use the same local network or USB tethering. Confirm the device on both screens.")
+                                if (state.device.platform == DevicePlatform.Windows) {
+                                    Text("PC address")
+                                    state.localAddresses.forEach { address ->
+                                        FilterChip(host == address, { host = address }, { Text(address) })
+                                    }
+                                    if (state.localAddresses.isEmpty()) Text("Waiting for a local network address…")
+                                    Button({ controller.createPairingCode(host) }, enabled = host.isNotEmpty()) { Text("Create pairing code") }
+                                    state.offer?.let { offer ->
+                                        state.manualCode?.let { code ->
+                                            Text("Pairing code", style = MaterialTheme.typography.labelLarge)
+                                            Text(formatPairingCode(code), style = MaterialTheme.typography.headlineMedium,
+                                                fontFamily = FontFamily.Monospace)
+                                        }
+                                        Text("Enter the code on your phone or scan the QR below. Both expire after two minutes.")
+                                        qrContent(offer.encode())
+                                        Text("PC identity: ${offer.device.id.take(8)} · ${offer.certificateFingerprint.take(12)}")
+                                    }
+                                    Text("If the phone cannot connect, allow Phone Connect through Windows Firewall on private networks.")
+                                } else {
+                                    Button(onScanQrCode, enabled = !state.busy && !state.findingPc) { Text("Scan PC QR code") }
+                                    TextButton({ showManual = !showManual }) { Text("Enter pairing code") }
+                                    if (showManual) {
+                                        OutlinedTextField(manualCode, {
+                                            manualCode = normalizePairingCode(it).take(PAIRING_CODE_LENGTH)
+                                        }, label = { Text("12-character pairing code") }, singleLine = true,
+                                            keyboardOptions = KeyboardOptions(
+                                                capitalization = KeyboardCapitalization.Characters,
+                                                autoCorrectEnabled = false,
+                                            ),
+                                            enabled = !state.findingPc, modifier = Modifier.fillMaxWidth())
+                                        TextButton({
+                                            showAddress = !showAddress
+                                            if (!showAddress) manualAddress = ""
+                                        }, enabled = !state.findingPc) {
+                                            Text(if (showAddress) "Find PC automatically" else "Enter PC address instead")
+                                        }
+                                        if (showAddress) {
+                                            OutlinedTextField(manualAddress, { manualAddress = it.take(15) },
+                                                label = { Text("PC address shown on Windows") }, singleLine = true,
+                                                enabled = !state.findingPc, modifier = Modifier.fillMaxWidth())
+                                        }
+                                        OutlinedButton({
+                                            val code = manualCode
+                                            val address = manualAddress
+                                            ensureLocalNetworkAccess { controller.findPcByCode(code, address) }
+                                        }, enabled = isShortPairingCode(manualCode) && !state.busy && !state.findingPc &&
+                                            (!showAddress || manualAddress.isNotBlank())) {
+                                            Text(if (state.findingPc) "Finding PC…" else "Find PC")
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
-            Text("Trusted devices", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
-            if (state.trustedDevices.isEmpty()) Text("No paired devices yet.", color = MaterialTheme.colorScheme.onBackground)
-            if (state.busy) Text("Connecting… Approve the phone on the PC if prompted.", color = MaterialTheme.colorScheme.onBackground)
-            state.trustedDevices.forEach { trusted ->
-                val connection = state.connections.find { it.deviceId == trusted.identity.id }
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(trusted.identity.name, style = MaterialTheme.typography.titleMedium)
-                        Text("${trusted.identity.platform} · ${trusted.identity.id.take(8)}")
-                        Text(connection?.detail ?: "Trusted · Disconnected")
-                        if (connection?.status == ConnectionStatus.Connected) {
-                            Button({ onSendFile(trusted.identity.id) }) { Text("Send file") }
-                            Button({ onSendClipboard(trusted.identity.id) },
-                                enabled = trusted.identity.id in state.clipboardPeers &&
-                                    trusted.identity.id !in state.clipboardSending) {
-                                Text(if (trusted.identity.id in state.clipboardSending) "Sending clipboard…" else "Send clipboard")
+                    Text("Trusted devices", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+                    if (state.trustedDevices.isEmpty()) Text("No paired devices yet.", color = MaterialTheme.colorScheme.onBackground)
+                    if (state.busy) Text("Connecting… Approve the phone on the PC if prompted.", color = MaterialTheme.colorScheme.onBackground)
+                    state.trustedDevices.forEach { trusted ->
+                        val connection = state.connections.find { it.deviceId == trusted.identity.id }
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(trusted.identity.name, style = MaterialTheme.typography.titleMedium)
+                                Text("${trusted.identity.platform} · ${trusted.identity.id.take(8)}")
+                                Text(connection?.detail ?: "Trusted · Disconnected")
+                                if (tab == AppTab.Settings && state.device.platform == DevicePlatform.Windows) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Text("Always allow PC control", Modifier.weight(1f))
+                                        Switch(trusted.alwaysAllowControl,
+                                            { controller.setAlwaysAllowControl(trusted.identity.id, it) },
+                                            Modifier.semantics { contentDescription = "Always allow PC control from ${trusted.identity.name}" })
+                                    }
+                                    Text("Turning this off also stops current PC control.", style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (connection?.status == ConnectionStatus.Connected) {
+                                    Button({ onSendFile(trusted.identity.id) }) { Text("Send file") }
+                                    Button({ onSendClipboard(trusted.identity.id) },
+                                        enabled = trusted.identity.id in state.clipboardPeers &&
+                                            trusted.identity.id !in state.clipboardSending) {
+                                        Text(if (trusted.identity.id in state.clipboardSending) "Sending clipboard…" else "Send clipboard")
+                                    }
+                                    if (trusted.identity.id !in state.clipboardPeers) {
+                                        Text("Update both apps to share clipboard text.")
+                                    } else if (state.device.platform == DevicePlatform.Windows && state.syncClipboardToPhone) {
+                                        Text("Clipboard sync on · Copy text on this PC, then paste on your phone.")
+                                    }
+                                    OutlinedButton({ controller.disconnect(trusted.identity.id) }) { Text("Disconnect") }
+                                } else if (state.device.platform == DevicePlatform.Android) {
+                                    Button({ ensureLocalNetworkAccess { controller.connect(trusted.identity.id) } },
+                                        enabled = !state.busy && !state.findingPc) { Text("Connect") }
+                                } else Text(
+                                    "Reconnect from the phone. If this PC is missing from the phone’s trusted devices, create a new pairing code."
+                                )
+                                TextButton({ controller.revoke(trusted.identity.id) }) { Text("Revoke pairing") }
                             }
-                            if (trusted.identity.id !in state.clipboardPeers) {
-                                Text("Update both apps to share clipboard text.")
-                            } else if (state.device.platform == DevicePlatform.Windows && state.syncClipboardToPhone) {
-                                Text("Clipboard sync on · Copy text on this PC, then paste on your phone.")
-                            }
-                            OutlinedButton({ controller.disconnect(trusted.identity.id) }) { Text("Disconnect") }
-                        } else if (state.device.platform == DevicePlatform.Android) {
-                            Button({ ensureLocalNetworkAccess { controller.connect(trusted.identity.id) } },
-                                enabled = !state.busy && !state.findingPc) { Text("Connect") }
-                        } else Text(
-                            "Reconnect from the phone. If this PC is missing from the phone’s trusted devices, create a new pairing code."
-                        )
-                        TextButton({ controller.revoke(trusted.identity.id) }) { Text("Revoke pairing") }
+                        }
                     }
                 }
             }
@@ -266,3 +301,5 @@ fun App(
         }
     }
 }
+
+private enum class AppTab { Devices, Control, Screen, Settings }

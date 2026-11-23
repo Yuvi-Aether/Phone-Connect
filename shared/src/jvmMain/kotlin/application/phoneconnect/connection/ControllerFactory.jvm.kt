@@ -1,6 +1,7 @@
 package application.phoneconnect.connection
 
 import application.phoneconnect.files.saveDownload
+import application.phoneconnect.control.PcInput
 import application.phoneconnect.model.DevicePlatform
 import application.phoneconnect.security.InstallationStore
 import application.phoneconnect.security.fingerprint
@@ -22,14 +23,14 @@ import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 
-fun createController(copyReceivedClipboard: ((String) -> Unit)? = null): Controller {
+fun createController(copyReceivedClipboard: ((String) -> Unit)? = null, pcInput: PcInput? = null): Controller {
     val directory = File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "PhoneConnect")
     protectDesktopDirectory(directory)
     val store = InstallationStore(directory, DevicePlatform.Windows,
         System.getenv("COMPUTERNAME") ?: "Windows PC")
     val certificate = desktopCertificate(store)
     return Controller(store, desktopTlsContext(store, certificate), fingerprint(certificate.encoded),
-        saveDownload = ::saveDownload, copyReceivedClipboard = copyReceivedClipboard)
+        saveDownload = ::saveDownload, copyReceivedClipboard = copyReceivedClipboard, pcInput = pcInput)
 }
 
 internal fun protectDesktopDirectory(directory: File) {

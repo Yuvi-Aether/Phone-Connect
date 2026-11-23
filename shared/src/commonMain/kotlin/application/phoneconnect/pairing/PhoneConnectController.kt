@@ -7,6 +7,10 @@ import application.phoneconnect.model.ConnectionState
 import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.TrustedDevice
 import kotlinx.coroutines.flow.StateFlow
+import application.phoneconnect.control.RemoteFeature
+import application.phoneconnect.control.RemoteInput
+import application.phoneconnect.control.RemoteSessionState
+import application.phoneconnect.control.MirroringProfile
 
 enum class ThemePreference { System, Light, Dark }
 
@@ -31,6 +35,10 @@ data class PairingState(
     val clipboardHistory: List<ReceivedClipboard> = emptyList(),
     val autoCopyClipboard: Boolean = true,
     val syncClipboardToPhone: Boolean = true,
+    val remotePeers: Set<String> = emptySet(),
+    val remoteSessions: List<RemoteSessionState> = emptyList(),
+    val screenFrames: Map<String, ByteArray> = emptyMap(),
+    val mirroringProfile: MirroringProfile = MirroringProfile.Balanced,
 ) {
     val receivedClipboard: ReceivedClipboard? get() = clipboardHistory.firstOrNull()
 }
@@ -58,4 +66,12 @@ interface PhoneConnectController {
     fun setTheme(theme: ThemePreference)
     fun reportError(message: String)
     fun close()
+    fun requestRemote(peerId: String, feature: RemoteFeature)
+    fun approveRemote(peerId: String, feature: RemoteFeature, approve: Boolean)
+    fun setAlwaysAllowControl(peerId: String, allowed: Boolean)
+    fun stopRemote(peerId: String, feature: RemoteFeature)
+    fun sendRemoteInput(peerId: String, input: RemoteInput)
+    fun startScreen(peerId: String)
+    fun sendScreenFrame(peerId: String, frame: ByteArray)
+    fun setMirroringProfile(profile: MirroringProfile)
 }

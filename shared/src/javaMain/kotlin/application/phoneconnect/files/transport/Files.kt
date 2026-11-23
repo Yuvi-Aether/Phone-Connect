@@ -15,11 +15,12 @@ import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val CHUNK = 64 * 1024
 private const val FLUSH_BYTES = 512 * 1024
@@ -147,7 +148,8 @@ internal class Files(
                     writeUTF(name)
                     writeLong(size)
                 }
-                if (!withTimeout(65_000) { delivery.accepted.await() }) {
+                val accepted = withTimeoutOrNull(65_000) { delivery.accepted.await() } ?: false
+                if (!accepted) {
                     if (delivery.stage.get() == TransferStatus.Cancelled) throw TransferCancelled()
                     delivery.stage.set(TransferStatus.Cancelled)
                     declined = true
@@ -205,6 +207,12 @@ internal class Files(
                     delivery.progress.status(TransferStatus.Failed, "The receiving device could not save the file")
                     report("The receiving device could not save ${name}.")
                 }
+            } catch (cancelled: CancellationException) {
+                if (!synchronized(lock) { closed }) {
+                    delivery.stage.set(TransferStatus.Cancelled)
+                    delivery.progress.status(TransferStatus.Cancelled, "Transfer cancelled")
+                }
+                throw cancelled
             } catch (_: Exception) {
                 if (delivery.stage.get() == TransferStatus.Cancelled) {
                     delivery.progress.status(TransferStatus.Cancelled, "Transfer cancelled")

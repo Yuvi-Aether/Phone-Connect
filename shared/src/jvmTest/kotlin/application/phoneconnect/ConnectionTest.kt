@@ -1,6 +1,12 @@
 package application.phoneconnect
 
 import application.phoneconnect.clipboard.MAX_CLIPBOARD_BYTES
+import application.phoneconnect.control.PcInput
+import application.phoneconnect.control.RemoteFeature
+import application.phoneconnect.control.RemoteInput
+import application.phoneconnect.control.InputKind
+import application.phoneconnect.control.RemotePhase
+import application.phoneconnect.control.MirroringProfile
 import application.phoneconnect.connection.Controller
 import application.phoneconnect.connection.desktopCertificate
 import application.phoneconnect.connection.desktopTlsContext
@@ -27,7 +33,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-class LanPairingTest {
+class ConnectionTest {
     private class Devices(
         pcFiles: Boolean = true,
         phoneFiles: Boolean = true,
@@ -36,6 +42,7 @@ class LanPairingTest {
         pcCopyReceivedClipboard: ((String) -> Unit)? = null,
         phoneCopyReceivedClipboard: ((String) -> Unit)? = null,
         private val beforeSave: () -> Unit = {},
+        pcInput: PcInput? = null,
     ) : AutoCloseable {
         val directory = Files.createTempDirectory("phone-connect-test").toFile()
         val pcStore = InstallationStore(File(directory, "pc"), DevicePlatform.Windows, "Test PC")
@@ -43,7 +50,7 @@ class LanPairingTest {
         val certificate = desktopCertificate(pcStore)
         val pc = Controller(pcStore, desktopTlsContext(pcStore, certificate), fingerprint(certificate.encoded), 0,
             saveDownload = { file, name -> save(file, "pc-$name") }, fileTransferEnabled = pcFiles,
-            clipboardEnabled = pcClipboard, copyReceivedClipboard = pcCopyReceivedClipboard)
+            clipboardEnabled = pcClipboard, copyReceivedClipboard = pcCopyReceivedClipboard, pcInput = pcInput)
         var phone = Controller(phoneStore, saveDownload = { file, name -> save(file, "phone-$name") },
             fileTransferEnabled = phoneFiles, clipboardEnabled = phoneClipboard,
             copyReceivedClipboard = phoneCopyReceivedClipboard)
@@ -91,6 +98,254 @@ class LanPairingTest {
     }
 
     @Test
+    fun settingsDoNotBlockTheCallerAndSaveInRequestOrder() {
+        Devices().use { devices ->
+            val returned = CountDownLatch(1)
+            val caller = Thread {
+                devices.phone.setTheme(ThemePreference.Dark)
+                devices.phone.setTheme(ThemePreference.Light)
+                devices.phone.setTheme(ThemePreference.System)
+                devices.phone.rename("Saved after the toggles")
+                returned.countDown()
+            }
+            synchronized(devices.phoneStore) {
+                caller.start()
+                assertTrue(returned.await(2, TimeUnit.SECONDS), "Settings must return while disk storage is busy")
+                assertEquals("Test phone", devices.phone.state.value.device.name)
+            }
+            caller.join(2000)
+            await { devices.phone.state.value.device.name == "Saved after the toggles" }
+            assertEquals(ThemePreference.System, devices.phone.state.value.theme)
+            val restored = InstallationStore(devices.phoneStore.directory, DevicePlatform.Android, "Ignored")
+            assertEquals(ThemePreference.System, restored.theme())
+            assertEquals("Saved after the toggles", restored.identity().name)
+        }
+    }
+
+    @Test
+    fun cancellationWhileOpeningASourceCancelsTheTransferWithoutFailingTheConnection() {
+        Devices().use { devices ->
+            devices.pair()
+            devices.pc.sendFile(devices.phoneStore.id, "cancelled.txt", 1) {
+                throw kotlinx.coroutines.CancellationException("Source cancelled")
+            }
+            await { devices.phone.state.value.incomingFiles.isNotEmpty() }
+            devices.phone.approveIncomingFile(devices.phone.state.value.incomingFiles.single().id, true)
+            await { devices.pc.state.value.transfers.lastOrNull()?.status == TransferStatus.Cancelled &&
+                devices.pc.state.value.message == "Cancelled cancelled.txt." }
+            assertEquals("Cancelled cancelled.txt.", devices.pc.state.value.message)
+            assertTrue(connected(devices.pc) && connected(devices.phone))
+            await { devices.phone.state.value.incomingFiles.isEmpty() }
+        }
+    }
+
+    @Test
+    fun controlRequiresApprovalAndStopAndDisconnectReleaseInput() {
+        val events = java.util.concurrent.CopyOnWriteArrayList<RemoteInput>()
+        val releases = java.util.concurrent.atomic.AtomicInteger()
+        val input = object : PcInput {
+            override fun apply(input: RemoteInput) { events.add(input) }
+            override fun release() { releases.incrementAndGet() }
+        }
+        Devices(pcInput = input).use { devices ->
+            devices.pair()
+            val pc = devices.pcStore.id
+            val phone = devices.phoneStore.id
+            await { pc in devices.phone.state.value.remotePeers }
+            devices.phone.sendRemoteInput(pc, RemoteInput(InputKind.Move, 4, 3))
+            assertTrue(events.isEmpty())
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+            devices.phone.sendRemoteInput(pc, RemoteInput(InputKind.Click))
+            assertTrue(events.isEmpty())
+            devices.pc.approveRemote(phone, RemoteFeature.Control, false)
+            await { devices.phone.state.value.remoteSessions.isEmpty() }
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+            devices.pc.approveRemote(phone, RemoteFeature.Control, true)
+            await { devices.phone.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            val move = RemoteInput(InputKind.Move, 10, -5)
+            val scroll = RemoteInput(InputKind.Scroll, 1, -2)
+            val text = RemoteInput(InputKind.Text, text = "Hello 世界")
+            val edit = RemoteInput(InputKind.TextEdit, 2, text = "lo\n")
+            listOf(move, scroll, text, edit).forEach { devices.phone.sendRemoteInput(pc, it) }
+            await { events.size == 4 }
+            assertEquals(listOf(move, scroll, text, edit), events.toList())
+            devices.pc.stopRemote(phone, RemoteFeature.Control)
+            await { devices.phone.state.value.remoteSessions.isEmpty() }
+            assertEquals(1, releases.get())
+            devices.phone.sendRemoteInput(pc, move)
+            assertEquals(4, events.size)
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+            devices.pc.approveRemote(phone, RemoteFeature.Control, true)
+            await { devices.phone.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            devices.phone.disconnect(pc)
+            await { releases.get() == 2 && devices.pc.state.value.remoteSessions.isEmpty() }
+        }
+    }
+
+    @Test
+    fun highRateTouchpadInputPreservesMovementAndButtonOrder() {
+        val events = java.util.concurrent.CopyOnWriteArrayList<RemoteInput>()
+        Devices(pcInput = object : PcInput {
+            override fun apply(input: RemoteInput) { events.add(input) }
+            override fun release() { }
+        }).use { devices ->
+            devices.pair()
+            val pc = devices.pcStore.id
+            val phone = devices.phoneStore.id
+            await { pc in devices.phone.state.value.remotePeers }
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+            devices.pc.approveRemote(phone, RemoteFeature.Control, true)
+            await { devices.phone.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            val expected = mutableListOf(RemoteInput(InputKind.DragStart))
+            devices.phone.sendRemoteInput(pc, expected.single())
+            runBlocking {
+                repeat(240) { index ->
+                    val move = RemoteInput(InputKind.Move, if (index < 120) 1 else -1, 1)
+                    expected.add(move)
+                    devices.phone.sendRemoteInput(pc, move)
+                    // Bursts cover multiple touch samples arriving together without relying on timer precision.
+                    if (index % 8 == 7) delay(8)
+                }
+            }
+            listOf(RemoteInput(InputKind.DragEnd), RemoteInput(InputKind.Click)).forEach { input ->
+                expected.add(input)
+                devices.phone.sendRemoteInput(pc, input)
+            }
+            await { events.size == expected.size }
+            assertEquals(expected, events.toList())
+            assertEquals(0, events.sumOf { if (it.kind == InputKind.Move) it.x else 0 })
+            assertEquals(240, events.sumOf { if (it.kind == InputKind.Move) it.y else 0 })
+            assertTrue(devices.phone.state.value.remoteSessions.any { it.phase == RemotePhase.Active })
+        }
+    }
+
+    @Test
+    fun allowOnceExpiresAndAlwaysAllowPersistsUntilDisabledOrUnpaired() {
+        val events = java.util.concurrent.CopyOnWriteArrayList<RemoteInput>()
+        Devices(pcInput = object : PcInput {
+            override fun apply(input: RemoteInput) { events.add(input) }
+            override fun release() { }
+        }).use { devices ->
+            devices.pair()
+            val pc = devices.pcStore.id
+            val phone = devices.phoneStore.id
+            await { pc in devices.phone.state.value.remotePeers }
+            assertFalse(devices.pcStore.trustedDevices().single().alwaysAllowControl)
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+            devices.pc.approveRemote(phone, RemoteFeature.Control, true)
+            await { devices.phone.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            devices.pc.stopRemote(phone, RemoteFeature.Control)
+            await { devices.phone.state.value.remoteSessions.isEmpty() }
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+            devices.pc.approveRemote(phone, RemoteFeature.Control, false)
+            await { devices.phone.state.value.remoteSessions.isEmpty() }
+
+            devices.pc.setAlwaysAllowControl(phone, true)
+            await { devices.pc.state.value.trustedDevices.any { it.identity.id == phone && it.alwaysAllowControl == true } }
+            assertTrue(InstallationStore(File(devices.directory, "pc"), DevicePlatform.Windows, "Ignored")
+                .trustedDevices().single().alwaysAllowControl)
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.phone.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            devices.phone.sendRemoteInput(pc, RemoteInput(InputKind.DragStart))
+            devices.phone.sendRemoteInput(pc, RemoteInput(InputKind.Move, 30, 4))
+            devices.phone.sendRemoteInput(pc, RemoteInput(InputKind.DragEnd))
+            await { events.size == 3 }
+            assertEquals(listOf(InputKind.DragStart, InputKind.Move, InputKind.DragEnd), events.map { it.kind })
+            devices.phone.disconnect(pc)
+            await { !connected(devices.pc) && !connected(devices.phone) }
+            devices.phone.connect(pc)
+            await { connected(devices.pc) && connected(devices.phone) && pc in devices.phone.state.value.remotePeers }
+            assertTrue(devices.pcStore.trustedDevices().single().alwaysAllowControl)
+            assertTrue(devices.phone.state.value.remoteSessions.isEmpty(), "Reconnect must not start control on its own")
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.phone.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            devices.pc.setAlwaysAllowControl(phone, false)
+            await { devices.pc.state.value.trustedDevices.any { it.identity.id == phone && it.alwaysAllowControl == false } }
+            await { devices.phone.state.value.remoteSessions.isEmpty() }
+            assertFalse(devices.pcStore.trustedDevices().single().alwaysAllowControl)
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+            devices.pc.setAlwaysAllowControl(phone, true)
+            await { devices.pc.state.value.trustedDevices.any { it.identity.id == phone && it.alwaysAllowControl == true } }
+            devices.pc.revoke(phone)
+            await { devices.phoneStore.trustedDevices().isEmpty() && devices.pcStore.trustedDevices().isEmpty() }
+            await { !connected(devices.phone) && !connected(devices.pc) }
+            devices.pair()
+            assertFalse(devices.pcStore.trustedDevices().single().alwaysAllowControl)
+        }
+    }
+
+    @Test
+    fun onlyOnePhoneCanControlThePcAndStoppingAllowsAnother() {
+        val events = java.util.concurrent.CopyOnWriteArrayList<RemoteInput>()
+        Devices(pcInput = object : PcInput {
+            override fun apply(input: RemoteInput) { events.add(input) }
+            override fun release() { }
+        }).use { devices ->
+            devices.pair()
+            val pc = devices.pcStore.id
+            val first = devices.phoneStore.id
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.pc.state.value.remoteSessions.any { it.phase == RemotePhase.AwaitingConsent } }
+            devices.pc.approveRemote(first, RemoteFeature.Control, true)
+            await { devices.phone.state.value.remoteSessions.any { it.phase == RemotePhase.Active } }
+            val secondStore = InstallationStore(File(devices.directory, "second"), DevicePlatform.Android, "Second phone")
+            val second = Controller(secondStore)
+            try {
+                val offer = devices.invitation()
+                second.scanPairingCode(offer.encode())
+                second.confirmScannedDevice()
+                await { devices.pc.state.value.incomingDevice?.id == secondStore.id }
+                devices.pc.approveIncomingDevice(true)
+                await { connected(second) && pc in second.state.value.remotePeers }
+                devices.pc.setAlwaysAllowControl(secondStore.id, true)
+                await { devices.pc.state.value.trustedDevices.any { it.identity.id == secondStore.id && it.alwaysAllowControl == true } }
+                second.requestRemote(pc, RemoteFeature.Control)
+                await { second.state.value.message?.startsWith("Request declined.") == true }
+                assertEquals(first, devices.pc.state.value.remoteSessions.single().peerId)
+                second.sendRemoteInput(pc, RemoteInput(InputKind.Move, 1, 1))
+                assertTrue(events.isEmpty())
+                devices.pc.stopRemote(first, RemoteFeature.Control)
+                second.requestRemote(pc, RemoteFeature.Control)
+                await { second.state.value.remoteSessions.any { it.phase == RemotePhase.Active } }
+                second.sendRemoteInput(pc, RemoteInput(InputKind.Move, 2, 3))
+                await { events.size == 1 }
+            } finally { second.close() }
+        }
+    }
+
+    @Test
+    fun screenRequestRequiresPhoneConsentAndClearsFramesOnStop() {
+        Devices().use { devices ->
+            devices.pair()
+            val pc = devices.pcStore.id
+            val phone = devices.phoneStore.id
+            await { pc in devices.phone.state.value.remotePeers }
+            devices.phone.setMirroringProfile(MirroringProfile.LowLatency)
+            await { devices.phone.state.value.mirroringProfile == MirroringProfile.LowLatency }
+            assertEquals(MirroringProfile.LowLatency, devices.phone.state.value.mirroringProfile)
+            assertEquals(MirroringProfile.LowLatency, devices.phoneStore.mirroringProfile())
+            devices.pc.requestRemote(phone, RemoteFeature.Screen)
+            await { devices.phone.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+            devices.phone.sendScreenFrame(pc, byteArrayOf(1, 2, 3))
+            assertTrue(devices.pc.state.value.screenFrames.isEmpty())
+            devices.phone.startScreen(pc)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            devices.phone.sendScreenFrame(pc, byteArrayOf(4, 5, 6))
+            await { devices.pc.state.value.screenFrames[phone]?.contentEquals(byteArrayOf(4, 5, 6)) == true }
+            devices.pc.stopRemote(phone, RemoteFeature.Screen)
+            await { devices.phone.state.value.remoteSessions.isEmpty() }
+            assertTrue(devices.pc.state.value.screenFrames.isEmpty())
+        }
+    }
+
+    @Test
     fun clipboardTextTravelsBothWaysAndDismissKeepsNewerContent() {
         Devices().use { devices ->
             devices.pair()
@@ -127,9 +382,11 @@ class LanPairingTest {
             assertTrue(devices.pc.state.value.autoCopyClipboard)
             assertTrue(devices.pc.state.value.syncClipboardToPhone)
             devices.pc.setSyncClipboardToPhone(false)
+            await { devices.pc.state.value.syncClipboardToPhone == false }
             assertFalse(devices.pc.state.value.syncClipboardToPhone)
             assertFalse(InstallationStore(devices.pcStore.directory, DevicePlatform.Windows, "Ignored").syncClipboardToPhone())
             devices.pc.setSyncClipboardToPhone(true)
+            await { devices.pc.state.value.syncClipboardToPhone == true }
             assertTrue(devices.phone.state.value.autoCopyClipboard)
             val text = "Automatically ready to paste\n世界 👋"
             devices.pc.sendClipboard(devices.phoneStore.id, text)
@@ -141,13 +398,16 @@ class LanPairingTest {
 
             devices.phone.clearClipboardHistory()
             devices.phone.setAutoCopyClipboard(false)
+            await { devices.phone.state.value.autoCopyClipboard == false }
             devices.phone.setAutoCopyClipboard(true)
+            await { devices.phone.state.value.autoCopyClipboard == true }
             assertEquals(listOf(text), phoneCopies.toList(), "History and setting changes must not replay a receipt")
             devices.phone.sendClipboard(devices.pcStore.id, "Phone to PC")
             await { pcCopies.size == 1 && devices.phone.state.value.clipboardSending.isEmpty() }
             assertEquals(listOf("Phone to PC"), pcCopies.toList())
 
             devices.pc.setAutoCopyClipboard(false)
+            await { devices.pc.state.value.autoCopyClipboard == false }
             devices.phone.sendClipboard(devices.pcStore.id, "History only")
             await { devices.pc.state.value.receivedClipboard?.text == "History only" &&
                 devices.phone.state.value.clipboardSending.isEmpty() }
@@ -155,6 +415,7 @@ class LanPairingTest {
             val restored = InstallationStore(devices.pcStore.directory, DevicePlatform.Windows, "Ignored")
             assertFalse(restored.autoCopyClipboard())
             devices.pc.setAutoCopyClipboard(true)
+            await { devices.pc.state.value.autoCopyClipboard == true }
             assertEquals(listOf("Phone to PC"), pcCopies.toList())
             devices.phone.sendClipboard(devices.pcStore.id, "Enabled again")
             await { pcCopies.size == 2 }
@@ -174,6 +435,7 @@ class LanPairingTest {
             assertEquals("Keep this in history", devices.phone.state.value.clipboardHistory.single().text)
             assertTrue(connected(devices.pc) && connected(devices.phone))
             devices.phone.setAutoCopyClipboard(false)
+            await { devices.phone.state.value.autoCopyClipboard == false }
             devices.pc.sendClipboard(devices.phoneStore.id, "Still receiving")
             await { devices.phone.state.value.receivedClipboard?.text == "Still receiving" }
             assertEquals(2, devices.phone.state.value.clipboardHistory.size)
@@ -756,6 +1018,7 @@ class LanPairingTest {
             await { devices.phone.state.value.trustedDevices.single().identity.name == "Renamed PC" &&
                 devices.pc.state.value.trustedDevices.single().identity.name == "Renamed phone" }
             devices.phone.setTheme(ThemePreference.Dark)
+            await { devices.phone.state.value.theme == ThemePreference.Dark }
             devices.phone.disconnect(pcId)
             await { !connected(devices.pc) }
             devices.phone.close()
@@ -816,6 +1079,43 @@ class LanPairingTest {
             await { !devices.phone.state.value.busy }
             assertFalse(connected(devices.phone))
             assertEquals(null, devices.pc.state.value.incomingDevice)
+        }
+    }
+
+    @Test
+    fun revokingReleasesHeldInputBeforeWaitingForABusySocketWriter() {
+        val held = java.util.concurrent.atomic.AtomicBoolean()
+        val releases = java.util.concurrent.atomic.AtomicInteger()
+        Devices(pcInput = object : PcInput {
+            override fun apply(input: RemoteInput) { if (input.kind == InputKind.DragStart) held.set(true) }
+            override fun release() { held.set(false); releases.incrementAndGet() }
+        }).use { devices ->
+            devices.pair()
+            val pc = devices.pcStore.id
+            val phone = devices.phoneStore.id
+            await { pc in devices.phone.state.value.remotePeers }
+            devices.phone.requestRemote(pc, RemoteFeature.Control)
+            await { devices.pc.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.AwaitingConsent }
+            devices.pc.approveRemote(phone, RemoteFeature.Control, true)
+            await { devices.phone.state.value.remoteSessions.singleOrNull()?.phase == RemotePhase.Active }
+            devices.phone.sendRemoteInput(pc, RemoteInput(InputKind.DragStart))
+            await { held.get() }
+            // Occupy the same write lock as a stalled transfer without changing the controller API.
+            val sessions = Controller::class.java.getDeclaredField("sessions").apply { isAccessible = true }
+            val socket = (sessions.get(devices.pc) as Map<*, *>)[phone] as java.net.Socket
+            synchronized(socket) {
+                devices.pc.revoke(phone)
+                val released = runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(2000) {
+                        while (held.get() || devices.pc.state.value.remoteSessions.isNotEmpty() ||
+                            phone in devices.pc.state.value.remotePeers || devices.pcStore.trustedDevices().isNotEmpty()) delay(10)
+                        true
+                    }
+                }
+                assertEquals(true, released, "Revoking must release input before waiting for the socket writer")
+                assertEquals(1, releases.get())
+            }
+            await { devices.phoneStore.trustedDevices().isEmpty() && !connected(devices.pc) && !connected(devices.phone) }
         }
     }
 
@@ -888,6 +1188,8 @@ class LanPairingTest {
     fun differentPrivateKeyCannotReconnectAsTrustedDevice() {
         Devices().use { devices ->
             devices.pair()
+            devices.pc.setAlwaysAllowControl(devices.phoneStore.id, true)
+            await { devices.pc.state.value.trustedDevices.any { it.identity.id == devices.phoneStore.id && it.alwaysAllowControl == true } }
             val trust = devices.phoneStore.trustedDevices().single()
             devices.phone.close()
             await { !connected(devices.pc) }

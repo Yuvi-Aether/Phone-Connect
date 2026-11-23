@@ -7,6 +7,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import android.os.Build
+import android.app.Activity
+import android.media.projection.MediaProjectionManager
+import application.phoneconnect.control.RemoteFeature
+import application.phoneconnect.control.RemotePhase
+import application.phoneconnect.control.ScreenCaptureService
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -24,6 +29,25 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: Controller
+    private var capturePeer: String? = null
+    private var captureRequest: String? = null
+    private val capturePermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val peer = capturePeer
+        val request = captureRequest
+        capturePeer = null
+        captureRequest = null
+        if (peer != null && result.resultCode == Activity.RESULT_OK && result.data != null) {
+            try {
+                ScreenCaptureService.start(this, peer, result.data!!, request)
+            } catch (_: RuntimeException) {
+                controller.reportError("Screen sharing could not start. Try again from Screen.")
+                controller.approveRemote(peer, RemoteFeature.Screen, false)
+            }
+        } else if (peer != null) {
+            controller.approveRemote(peer, RemoteFeature.Screen, false)
+            controller.reportError("Screen sharing was cancelled.")
+        }
+    }
     private var fileRecipient: String? = null
     private val filePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val peer = fileRecipient
@@ -51,6 +75,8 @@ class MainActivity : ComponentActivity() {
         }
         controller = startup.getOrThrow()
         fileRecipient = savedInstanceState?.getString("fileRecipient")
+        capturePeer = savedInstanceState?.getString("capturePeer")
+        captureRequest = savedInstanceState?.getString("captureRequest")
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -69,6 +95,24 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             App(controller, onScanQrCode = { scanPairingQrCode(controller) }, ensureLocalNetworkAccess = ::ensureLocalNetworkAccess,
+                onStartScreen = { peer ->
+                    if (capturePeer == null && controller.state.value.remoteSessions.none {
+                        it.feature == RemoteFeature.Screen && it.phase == RemotePhase.Active
+                    }) {
+                        capturePeer = peer
+                        captureRequest = controller.state.value.remoteSessions.find {
+                            it.peerId == peer && it.feature == RemoteFeature.Screen && it.phase == RemotePhase.AwaitingConsent
+                        }?.id
+                        try {
+                            capturePermission.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+                        } catch (_: RuntimeException) {
+                            capturePeer = null
+                            captureRequest = null
+                            controller.approveRemote(peer, RemoteFeature.Screen, false)
+                            controller.reportError("Android screen sharing is unavailable on this device.")
+                        }
+                    } else controller.reportError("Stop the current screen sharing session first.")
+                },
                 onSendClipboard = { peer -> sendClipboard(controller, peer) },
                 onCopyClipboard = { text -> copyClipboard(controller, text) },
                 onSendFile = { peer ->
@@ -81,6 +125,8 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("fileRecipient", fileRecipient)
+        outState.putString("capturePeer", capturePeer)
+        outState.putString("captureRequest", captureRequest)
     }
 
     private fun ensureLocalNetworkAccess(action: () -> Unit) {

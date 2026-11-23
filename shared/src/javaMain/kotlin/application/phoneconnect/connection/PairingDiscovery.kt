@@ -1,6 +1,6 @@
 package application.phoneconnect.connection
 
-import application.phoneconnect.model.LanEndpoint
+import application.phoneconnect.model.Endpoint
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -23,17 +23,17 @@ internal fun servePairingDiscovery(socket: DatagramSocket, hasInvitation: () -> 
             !buffer.copyOfRange(0, queryPrefix.size).contentEquals(queryPrefix) || !hasInvitation()
         ) continue
         val host = packet.address.hostAddress ?: continue
-        if (runCatching { LanEndpoint(host, packet.port) }.isFailure) continue
+        if (runCatching { Endpoint(host, packet.port) }.isFailure) continue
         val reply = replyPrefix + buffer.copyOfRange(queryPrefix.size, packet.length)
         socket.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
     }
 }
 
-internal fun findPairingEndpoints(port: Int, broadcastAddresses: List<InetAddress> = localBroadcasts()): List<LanEndpoint> {
+internal fun findPairingEndpoints(port: Int, broadcastAddresses: List<InetAddress> = localBroadcasts()): List<Endpoint> {
     val nonce = ByteArray(DISCOVERY_NONCE_BYTES).also(SecureRandom()::nextBytes)
     val request = queryPrefix + nonce
     val expected = replyPrefix + nonce
-    val endpoints = linkedSetOf<LanEndpoint>()
+    val endpoints = linkedSetOf<Endpoint>()
     DatagramSocket().use { socket ->
         socket.broadcast = true
         broadcastAddresses.forEach { address ->
@@ -54,7 +54,7 @@ internal fun findPairingEndpoints(port: Int, broadcastAddresses: List<InetAddres
                 !packet.data.copyOf(expected.size).contentEquals(expected)
             ) continue
             val host = packet.address.hostAddress ?: continue
-            runCatching { LanEndpoint(host, port) }.getOrNull()?.let { endpoints.add(it) }
+            runCatching { Endpoint(host, port) }.getOrNull()?.let { endpoints.add(it) }
         }
     }
     return endpoints.toList()

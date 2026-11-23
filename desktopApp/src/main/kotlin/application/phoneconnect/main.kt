@@ -19,13 +19,15 @@ import application.phoneconnect.pairing.PairingQrView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.decodeToImageBitmap
+import application.phoneconnect.control.Input
+import application.phoneconnect.control.ScreenViewer
 
 fun main() = application {
     val appIcon = remember {
         BitmapPainter(checkNotNull(DesktopIconResource::class.java.getResourceAsStream("/icons/phone-connect.png"))
             .use { it.readBytes().decodeToImageBitmap() })
     }
-    val startup = remember { runCatching { createController(::setClipboardText) } }
+    val startup = remember { runCatching { createController(::setClipboardText, Input()) } }
     val controller = startup.getOrNull()
     val scope = rememberCoroutineScope()
     var pickerOpen by remember { mutableStateOf(false) }
@@ -36,6 +38,7 @@ fun main() = application {
             controller?.close()
         }
     }
+    if (controller != null) ScreenViewer(controller, appIcon)
     Window(
         onCloseRequest = ::exitApplication,
         title = "Phone Connect",

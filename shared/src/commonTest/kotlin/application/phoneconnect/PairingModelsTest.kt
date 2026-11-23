@@ -2,7 +2,7 @@ package application.phoneconnect
 
 import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
-import application.phoneconnect.model.LanEndpoint
+import application.phoneconnect.model.Endpoint
 import application.phoneconnect.files.TransferProgress
 import application.phoneconnect.files.TransferRequest
 import application.phoneconnect.files.TransferStatus
@@ -15,7 +15,7 @@ class PairingModelsTest {
     private val now = 1_800_000_000_000L
     private val offer = PairingPayload(
         DeviceIdentity("9b053ce0-a232-4d0c-a82f-9353eb40a664", "My PC & 工作 💻", DevicePlatform.Windows),
-        LanEndpoint("192.168.1.20", 47589), "a".repeat(64), "b".repeat(64), now + 120_000,
+        Endpoint("192.168.1.20", 47589), "a".repeat(64), "b".repeat(64), now + 120_000,
     )
 
     @Test
@@ -49,12 +49,12 @@ class PairingModelsTest {
     @Test
     fun onlyLocalIpv4EndpointsAreAccepted() {
         listOf("10.0.0.1", "172.16.0.1", "192.168.2.1", "169.254.1.1", "127.0.0.1").forEach {
-            LanEndpoint(it, 47589)
+            Endpoint(it, 47589)
         }
         listOf("8.8.8.8", "example.com", "192.168.0.256", "192.168.01.1", "172.32.0.1", "::1").forEach {
-            assertFailsWith<IllegalArgumentException> { LanEndpoint(it, 47589) }
+            assertFailsWith<IllegalArgumentException> { Endpoint(it, 47589) }
         }
-        assertFailsWith<IllegalArgumentException> { LanEndpoint("10.0.0.1", 0) }
+        assertFailsWith<IllegalArgumentException> { Endpoint("10.0.0.1", 0) }
     }
 
     @Test

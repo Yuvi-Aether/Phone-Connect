@@ -1,5 +1,10 @@
 package application.phoneconnect.connection
 
+import application.phoneconnect.control.PcInput
+import application.phoneconnect.control.RemoteFeature
+import application.phoneconnect.control.MirroringProfile
+import application.phoneconnect.control.RemoteInput
+import application.phoneconnect.control.transport.RemoteSession
 import application.phoneconnect.clipboard.CLIPBOARD_HISTORY_LIMIT
 import application.phoneconnect.clipboard.transport.Clipboard
 import application.phoneconnect.files.transport.Files
@@ -7,7 +12,7 @@ import application.phoneconnect.model.ConnectionState
 import application.phoneconnect.model.ConnectionStatus
 import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
-import application.phoneconnect.model.LanEndpoint
+import application.phoneconnect.model.Endpoint
 import application.phoneconnect.model.TrustedDevice
 import application.phoneconnect.pairing.PairingPayload
 import application.phoneconnect.pairing.PairingState
@@ -42,10 +47,12 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,19 +76,26 @@ class Controller(
     private val fileTransferEnabled: Boolean = true,
     private val clipboardEnabled: Boolean = true,
     private val copyReceivedClipboard: ((String) -> Unit)? = null,
+    private val pcInput: PcInput? = null,
+    private val remoteEnabled: Boolean = true,
 ) : PhoneConnectController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutableState = MutableStateFlow(PairingState(store.identity(), store.trustedDevices(),
         theme = store.theme(), autoCopyClipboard = store.autoCopyClipboard(),
-        syncClipboardToPhone = store.syncClipboardToPhone()))
+        syncClipboardToPhone = store.syncClipboardToPhone(), mirroringProfile = store.mirroringProfile()))
     override val state = mutableState.asStateFlow()
     private val closed = AtomicBoolean(false)
     private val connecting = AtomicBoolean(false)
     private val findingPc = AtomicBoolean(false)
     private val creatingInvitation = AtomicBoolean(false)
+    private val settings = Channel<() -> Unit>(Channel.UNLIMITED)
+    private val settingsWriter = scope.launch { for (save in settings) save() }
     private val sessions = ConcurrentHashMap<String, SSLSocket>()
     private val fileSessions = ConcurrentHashMap<SSLSocket, Files>()
     private val clipboardSessions = ConcurrentHashMap<SSLSocket, Clipboard>()
+    private val remoteSessions = ConcurrentHashMap<SSLSocket, RemoteSession>()
+    private val inputLock = Any()
+    private var inputOwner: SSLSocket? = null
     private val sockets = ConcurrentHashMap.newKeySet<SSLSocket>()
     private val workers = Semaphore(8)
     private val invitationLock = Any()
@@ -150,7 +164,7 @@ class Controller(
         val addresses = NetworkInterface.getNetworkInterfaces().toList()
             .filter { it.isUp && !it.isLoopback }
             .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>()
-            .mapNotNull { address -> runCatching { LanEndpoint(address.hostAddress!!, port).host }.getOrNull() }
+            .mapNotNull { address -> runCatching { Endpoint(address.hostAddress!!, port).host }.getOrNull() }
             .distinct().sorted()
         mutableState.update { it.copy(localAddresses = addresses) }
     }
@@ -172,7 +186,7 @@ class Controller(
     override fun createPairingCode(host: String) {
         runCatching {
             val server = listener?.takeIf { it.isBound && !it.isClosed } ?: error("LAN listener is not ready")
-            val offer = PairingPayload(store.identity(), LanEndpoint(host, server.localPort),
+            val offer = PairingPayload(state.value.device, Endpoint(host, server.localPort),
                 requireNotNull(serverFingerprint), randomToken(), now() + PairingPayload.MAX_LIFETIME_MILLIS)
             if (!creatingInvitation.compareAndSet(false, true)) return
             // Build the code key off the UI thread, then publish the QR and code together.
@@ -185,6 +199,8 @@ class Controller(
                         invitation = manual
                         mutableState.update { it.copy(offer = offer, manualCode = manual.code, message = null) }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (error: Exception) {
                     reportError(error.message ?: "Cannot create pairing code")
                 } finally {
@@ -204,14 +220,14 @@ class Controller(
         val normalizedCode = normalizePairingCode(code)
         if (!isShortPairingCode(normalizedCode)) return reportError("Enter the 12 characters shown on the PC.")
         val address = host.trim()
-        val endpoint = if (address.isEmpty()) null else runCatching { LanEndpoint(address, listenPort) }
+        val endpoint = if (address.isEmpty()) null else runCatching { Endpoint(address, listenPort) }
             .getOrElse { return reportError("Enter the local IPv4 address shown on the PC.") }
         if (closed.get() || connecting.get() || !findingPc.compareAndSet(false, true)) return
         mutableState.update { it.copy(findingPc = true, message = null, scannedOffer = null) }
         scope.launch {
             try {
                 val candidates = endpoint?.let(::listOf) ?: findPairingEndpoints(listenPort)
-                check(candidates.isNotEmpty()) { "No PC found. Check Wi-Fi or enter the PC address." }
+                check(candidates.isNotEmpty()) { "No PC found. Check the local network or enter the PC address." }
                 val offer = candidates.firstNotNullOfOrNull { candidate ->
                     if (closed.get()) return@launch
                     runCatching {
@@ -225,6 +241,8 @@ class Controller(
                 }
                 checkNotNull(offer) { "No PC matched that code. Check the code and PC address, or create a fresh code." }
                 mutableState.update { it.copy(scannedOffer = offer) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 if (!closed.get()) reportError(error.message ?: "Cannot find the PC.")
             } finally {
@@ -264,8 +282,9 @@ class Controller(
     }
 
     private fun openConnection(
-        expected: DeviceIdentity, endpoint: LanEndpoint, pin: String, token: String,
+        expected: DeviceIdentity, endpoint: Endpoint, pin: String, token: String,
         protocol: String = when {
+            remoteEnabled && fileTransferEnabled && clipboardEnabled -> CONTROL_PROTOCOL
             fileTransferEnabled && clipboardEnabled -> CLIPBOARD_PROTOCOL
             fileTransferEnabled -> FILE_PROTOCOL
             else -> PROTOCOL
@@ -277,7 +296,7 @@ class Controller(
             return
         }
         mutableState.update { it.copy(busy = true, message = null) }
-        connection(expected.id, ConnectionStatus.Connecting, "Connecting over local Wi-Fi…")
+        connection(expected.id, ConnectionStatus.Connecting, "Connecting over the local network…")
         scope.launch {
             var socket: SSLSocket? = null
             var retryLegacy = false
@@ -331,8 +350,9 @@ class Controller(
                 }
                 refreshTrust()
                 val files = if (protocol != PROTOCOL) attachFiles(socket, output, remote) else null
-                val clipboard = if (protocol == CLIPBOARD_PROTOCOL) attachClipboard(socket, output, remote) else null
-                connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local Wi-Fi · TLS 1.2")
+                val clipboard = if (protocol == CLIPBOARD_PROTOCOL || protocol == CONTROL_PROTOCOL) attachClipboard(socket, output, remote) else null
+                val remoteSession = if (protocol == CONTROL_PROTOCOL) attachRemote(socket, output, remote) else null
+                connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local network · TLS 1.2")
                 mutableState.update { it.copy(busy = false, message = "Connected to ${remote.name}") }
                 connecting.set(false)
                 coroutineScope {
@@ -359,6 +379,7 @@ class Controller(
                             if (reply == PAIRING_REVOKED) throw PairingNoLongerTrusted()
                             if (files?.handle(reply, input, transferSender(remote)) == true) continue
                             if (clipboard?.handle(reply, input, transferSender(remote)) == true) continue
+                            if (remoteSession?.handle(reply, input) == true) continue
                             check(reply == "PONG") { "Invalid connection response" }
                             updateRemoteName(remote.id, input.readUTF())
                         }
@@ -378,14 +399,16 @@ class Controller(
                         }
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 if (!closed.get() && socket?.isClosed != true) {
                     Logger.getLogger("PhoneConnect").log(Level.WARNING, "Client connection ended", error)
                     val message = when {
                         error is ConnectException || error is SocketTimeoutException ->
-                            "Couldn't reach ${expected.name}. Open Phone Connect on the PC and check that both devices are on the same Wi-Fi."
+                            "Couldn't reach ${expected.name}. Open Phone Connect on the PC and check the local network connection."
                         token.isNotEmpty() ->
-                            "Pairing failed: ${error.message ?: "PC unavailable"}. Check Wi-Fi and try a new code."
+                            "Pairing failed: ${error.message ?: "PC unavailable"}. Check the local network and try a new code."
                         else ->
                             "Couldn't connect to ${expected.name}. If the pairing was revoked, create a new pairing code on Windows."
                     }
@@ -398,11 +421,17 @@ class Controller(
                     runCatching { it.close() }
                     fileSessions.remove(it)?.close()
                     clipboardSessions.remove(it)?.close()
+                    remoteSessions.remove(it)?.close()
+                    refreshRemotePeers()
                     refreshClipboardState()
                 }
                 connecting.set(false)
                 if (retryLegacy && !closed.get()) {
-                    val fallback = if (protocol == CLIPBOARD_PROTOCOL) FILE_PROTOCOL else PROTOCOL
+                    val fallback = when (protocol) {
+                        CONTROL_PROTOCOL -> CLIPBOARD_PROTOCOL
+                        CLIPBOARD_PROTOCOL -> FILE_PROTOCOL
+                        else -> PROTOCOL
+                    }
                     openConnection(expected, endpoint, pin, token, fallback)
                 } else {
                     mutableState.update { it.copy(busy = false) }
@@ -421,7 +450,8 @@ class Controller(
             val output = DataOutputStream(socket.outputStream.buffered(NETWORK_BUFFER_SIZE))
             val protocol = input.readUTF()
             require(protocol == PROTOCOL || (fileTransferEnabled && protocol == FILE_PROTOCOL) ||
-                (fileTransferEnabled && clipboardEnabled && protocol == CLIPBOARD_PROTOCOL)) {
+                (fileTransferEnabled && clipboardEnabled && protocol == CLIPBOARD_PROTOCOL) ||
+                (remoteEnabled && fileTransferEnabled && clipboardEnabled && protocol == CONTROL_PROTOCOL)) {
                 "Unsupported connection protocol"
             }
             val mode = input.readUTF()
@@ -498,7 +528,8 @@ class Controller(
                 check(sessions.putIfAbsent(remote.id, socket) == null) { "Device already connected" }
                 remoteId = remote.id
                 val previous = store.trustedDevices().find { it.identity.id == remote.id }
-                store.saveTrust(TrustedDevice(remote, encodedKey, null, null, previous?.pairedAtEpochMillis ?: now()))
+                store.saveTrust(TrustedDevice(remote, encodedKey, null, null, previous?.pairedAtEpochMillis ?: now(),
+                    previous?.alwaysAllowControl == true && previous.publicKey == encodedKey))
                 synchronized(socket) {
                     output.writeUTF("READY")
                     output.flush()
@@ -506,8 +537,10 @@ class Controller(
             }
             refreshTrust()
             val files = if (protocol != PROTOCOL) attachFiles(socket, output, remote) else null
-            val clipboard = if (protocol == CLIPBOARD_PROTOCOL) attachClipboard(socket, output, remote) else null
-            connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local Wi-Fi · TLS 1.2")
+            val clipboard = if (protocol == CLIPBOARD_PROTOCOL || protocol == CONTROL_PROTOCOL) attachClipboard(socket, output, remote) else null
+            val remoteSession = if (protocol == CONTROL_PROTOCOL) attachRemote(socket, output, remote) else null
+            connection(remote.id, ConnectionStatus.Connected, "Authenticated · Local network · TLS 1.2")
+            mutableState.update { it.copy(message = "Connected to ${remote.name}") }
             while (!closed.get() && !socket.isClosed) {
                 val command = input.readUTF()
                 if (command == "REVOKE") {
@@ -521,6 +554,7 @@ class Controller(
                 }
                 if (files?.handle(command, input, transferSender(remote)) == true) continue
                 if (clipboard?.handle(command, input, transferSender(remote)) == true) continue
+                if (remoteSession?.handle(command, input) == true) continue
                 require(command == "PING")
                 val name = input.readUTF()
                 updateRemoteName(remote.id, name)
@@ -530,6 +564,8 @@ class Controller(
                     output.flush()
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             if (remoteId != null && !closed.get() && !socket.isClosed) {
                 Logger.getLogger("PhoneConnect").log(Level.WARNING, "Server connection ended", error)
@@ -539,6 +575,8 @@ class Controller(
             runCatching { socket.close() }
             fileSessions.remove(socket)?.close()
             clipboardSessions.remove(socket)?.close()
+            remoteSessions.remove(socket)?.close()
+            refreshRemotePeers()
             refreshClipboardState()
             remoteId?.let {
                 sessions.remove(it, socket)
@@ -549,6 +587,88 @@ class Controller(
 
     private fun transferSender(remote: DeviceIdentity): DeviceIdentity =
         state.value.trustedDevices.firstOrNull { it.identity.id == remote.id }?.identity ?: remote
+
+    private fun attachRemote(socket: SSLSocket, output: DataOutputStream, remote: DeviceIdentity): RemoteSession {
+        val session = RemoteSession(remote.id, store.identity().platform, socket, output, scope,
+            { feature, next ->
+                mutableState.update { state ->
+                    state.copy(
+                        remoteSessions = state.remoteSessions.filterNot { it.peerId == remote.id && it.feature == feature } +
+                            listOfNotNull(next),
+                        screenFrames = if (feature == RemoteFeature.Screen && next == null)
+                            state.screenFrames - remote.id else state.screenFrames,
+                    )
+                }
+            },
+            { bytes -> mutableState.update { it.copy(screenFrames = it.screenFrames + (remote.id to bytes)) } },
+            { store.trustedDevices().any { it.identity.id == remote.id && it.alwaysAllowControl } },
+            {
+                synchronized(inputLock) {
+                    if (pcInput == null || (inputOwner != null && inputOwner !== socket)) false
+                    else {
+                        inputOwner = socket
+                        true
+                    }
+                }
+            },
+            {
+                synchronized(inputLock) {
+                    if (inputOwner === socket) {
+                        runCatching { pcInput?.release() }
+                        inputOwner = null
+                    }
+                }
+            },
+            { event -> synchronized(inputLock) { if (inputOwner === socket) pcInput?.apply(event) } },
+            ::reportError,
+        )
+        remoteSessions[socket] = session
+        refreshRemotePeers()
+        return session
+    }
+
+    private fun refreshRemotePeers() {
+        mutableState.update { state ->
+            state.copy(remotePeers = sessions.filterValues { remoteSessions.containsKey(it) }.keys.toSet())
+        }
+    }
+
+    private fun remote(peerId: String): RemoteSession? = sessions[peerId]?.let(remoteSessions::get)
+
+    override fun requestRemote(peerId: String, feature: RemoteFeature) {
+        remote(peerId)?.request(feature) ?: reportError("Connect and update both apps to use Control.")
+    }
+
+    override fun approveRemote(peerId: String, feature: RemoteFeature, approve: Boolean) {
+        remote(peerId)?.approve(feature, approve)
+    }
+
+    override fun setAlwaysAllowControl(peerId: String, allowed: Boolean) {
+        if (state.value.device.platform != DevicePlatform.Windows) return
+        saveSetting("Couldn't save PC control permission") {
+            synchronized(store) {
+                val trusted = store.trustedDevices().find { it.identity.id == peerId } ?: error("Device is no longer paired")
+                store.saveTrust(trusted.copy(alwaysAllowControl = allowed))
+                refreshTrust()
+            }
+            if (!allowed) stopRemote(peerId, RemoteFeature.Control)
+        }
+    }
+
+    override fun stopRemote(peerId: String, feature: RemoteFeature) {
+        remote(peerId)?.stop(feature)
+    }
+
+    override fun sendRemoteInput(peerId: String, input: RemoteInput) { remote(peerId)?.sendInput(input) }
+    override fun startScreen(peerId: String) { remote(peerId)?.startScreen() }
+    override fun sendScreenFrame(peerId: String, frame: ByteArray) { remote(peerId)?.sendFrame(frame) }
+
+    override fun setMirroringProfile(profile: MirroringProfile) {
+        saveSetting("Couldn't save mirroring settings") {
+            store.setMirroringProfile(profile)
+            mutableState.update { it.copy(mirroringProfile = profile) }
+        }
+    }
 
     private fun attachClipboard(socket: SSLSocket, output: DataOutputStream, remote: DeviceIdentity): Clipboard {
         val clipboard = Clipboard(socket, output, scope, remote, { received ->
@@ -605,17 +725,17 @@ class Controller(
     }
 
     override fun setAutoCopyClipboard(enabled: Boolean) {
-        runCatching {
+        saveSetting("Couldn't save clipboard settings") {
             store.setAutoCopyClipboard(enabled)
             mutableState.update { it.copy(autoCopyClipboard = enabled) }
-        }.onFailure { reportError("Couldn't save clipboard settings.") }
+        }
     }
 
     override fun setSyncClipboardToPhone(enabled: Boolean) {
-        runCatching {
+        saveSetting("Couldn't save clipboard sync settings") {
             store.setSyncClipboardToPhone(enabled)
             mutableState.update { it.copy(syncClipboardToPhone = enabled) }
-        }.onFailure { reportError("Couldn't save clipboard sync settings.") }
+        }
     }
 
     private fun attachFiles(socket: SSLSocket, output: DataOutputStream, remote: DeviceIdentity): Files? {
@@ -692,6 +812,8 @@ class Controller(
 
     override fun disconnect(deviceId: String) {
         val socket = sessions.remove(deviceId)
+        socket?.let { remoteSessions.remove(it)?.close() }
+        refreshRemotePeers()
         connection(deviceId, ConnectionStatus.Disconnected, "Disconnected")
         mutableState.update { it.copy(message = "Disconnected") }
         // Conscrypt sends TLS close_notify during close(), so teardown is network I/O too.
@@ -704,6 +826,8 @@ class Controller(
                 store.removeTrust(deviceId)
                 refreshTrust()
                 sessions[deviceId]?.let { socket ->
+                    remoteSessions.remove(socket)?.close()
+                    refreshRemotePeers()
                     runCatching {
                         synchronized(socket) {
                             DataOutputStream(socket.outputStream).apply {
@@ -722,7 +846,7 @@ class Controller(
     }
 
     override fun rename(name: String) {
-        runCatching {
+        saveSetting("Couldn't save device name") {
             store.rename(name.trim())
             synchronized(invitationLock) {
                 invitation = null
@@ -730,29 +854,44 @@ class Controller(
                     it.copy(device = store.identity(), offer = null, manualCode = null, message = "Device name saved")
                 }
             }
-        }.onFailure { reportError(it.message ?: "Invalid device name") }
+        }
     }
 
     override fun setTheme(theme: ThemePreference) {
-        runCatching {
+        saveSetting("Cannot save appearance") {
             store.setTheme(theme)
             mutableState.update { it.copy(theme = theme) }
         }
-            .onFailure { reportError("Cannot save appearance: ${it.message}") }
+    }
+
+    private fun saveSetting(failure: String, save: () -> Unit) {
+        if (closed.get()) return
+        settings.trySend {
+            try {
+                save()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                reportError("$failure: ${error.message}")
+            }
+        }
     }
 
     override fun reportError(message: String) { mutableState.update { it.copy(message = message) } }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        settings.close()
         synchronized(invitationLock) {
             approval?.complete(false)
             invitation = null
         }
+        remoteSessions.values.forEach { it.close() }
         scope.launch {
             runCatching { listener?.close() }
             discoverySocket?.close()
             sockets.forEach { runCatching { it.close() } }
+            settingsWriter.join()
             scope.cancel()
         }
     }

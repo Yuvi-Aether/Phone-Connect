@@ -2,13 +2,13 @@ package application.phoneconnect.pairing
 
 import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
-import application.phoneconnect.model.LanEndpoint
+import application.phoneconnect.model.Endpoint
 import kotlin.io.encoding.Base64
 
 /** The QR contains only a one-use invitation and the public TLS certificate fingerprint. */
 data class PairingPayload(
     val device: DeviceIdentity,
-    val endpoint: LanEndpoint,
+    val endpoint: Endpoint,
     val certificateFingerprint: String,
     val token: String,
     val expiresAtEpochMillis: Long,
@@ -50,7 +50,7 @@ data class PairingPayload(
                 DeviceIdentity(values.getValue("id"),
                     Base64.UrlSafe.decode(values.getValue("name")).decodeToString(throwOnInvalidSequence = true),
                     DevicePlatform.Windows),
-                LanEndpoint(values.getValue("host"), values.getValue("port").toInt()),
+                Endpoint(values.getValue("host"), values.getValue("port").toInt()),
                 values.getValue("fingerprint"), values.getValue("token"), values.getValue("expires").toLong(),
             ).also { it.validateTime(nowEpochMillis) }
         }
