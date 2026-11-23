@@ -8,9 +8,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.DpSize
@@ -36,6 +44,7 @@ internal fun ScreenViewer(controller: PhoneConnectController, icon: Painter) {
                     viewerSize(bitmap.width, bitmap.height, bounds.width - 80, bounds.height - 80)
                 }
                 val windowState = rememberWindowState(width = initial.width.dp, height = initial.height.dp)
+                var fittedSize by remember { mutableStateOf(windowState.size) }
                 val name = state.trustedDevices.find { it.identity.id == session.peerId }?.identity?.name ?: "Phone"
                 Window(
                     onCloseRequest = { controller.stopRemote(session.peerId, RemoteFeature.Screen) },
@@ -49,13 +58,41 @@ internal fun ScreenViewer(controller: PhoneConnectController, icon: Painter) {
                         val size = viewerSize(bitmap.width, bitmap.height,
                             bounds.width - desktop.left - desktop.right - 80,
                             bounds.height - desktop.top - desktop.bottom - 80, window.insets)
-                        windowState.size = DpSize(size.width.dp, size.height.dp)
+                        fittedSize = DpSize(size.width.dp, size.height.dp)
+                        windowState.size = fittedSize
                     }
-                    Image(bitmap, "Live phone screen", Modifier.fillMaxSize().background(Color.Black), contentScale = ContentScale.Fit)
+                    val contentScale = viewerContentScale(windowState.size, fittedSize)
+                    val sourceSize = Size(bitmap.width.toFloat(), bitmap.height.toFloat())
+                    Image(
+                        bitmap,
+                        "Live phone screen",
+                        Modifier.fillMaxSize().background(Color.Black).drawWithCache {
+                            val outline = Path().apply { addRoundRect(viewerScreenOutline(sourceSize, size, contentScale)) }
+                            onDrawWithContent {
+                                clipPath(outline) { this@onDrawWithContent.drawContent() }
+                            }
+                        },
+                        contentScale = contentScale,
+                    )
                 }
             }
         }
     }
+}
+
+// Automatic sizing already matches the phone's aspect ratio; fill any pixel-rounding gaps.
+internal fun viewerContentScale(windowSize: DpSize, fittedSize: DpSize): ContentScale =
+    if (windowSize == fittedSize) ContentScale.FillBounds else ContentScale.Fit
+
+internal fun viewerScreenOutline(sourceSize: Size, viewSize: Size, contentScale: ContentScale): RoundRect {
+    val scale = contentScale.computeScaleFactor(sourceSize, viewSize)
+    val width = sourceSize.width * scale.scaleX
+    val height = sourceSize.height * scale.scaleY
+    val left = (viewSize.width - width) / 2
+    val top = (viewSize.height - height) / 2
+    // shortcut: radius approximates the hardware corners, use device geometry when available.
+    val radius = minOf(width, height) * 0.06f
+    return RoundRect(left, top, left + width, top + height, CornerRadius(radius, radius))
 }
 
 internal fun viewerSize(width: Int, height: Int, availableWidth: Int, availableHeight: Int, insets: Insets = Insets(0, 0, 0, 0)): Dimension {

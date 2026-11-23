@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -100,8 +102,8 @@ class ScreenCaptureService : Service() {
                 }
             }, handler)
             val metrics = resources.displayMetrics
-            val bounds = if (Build.VERSION.SDK_INT >= 30) getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds else null
-            val size = captureSize(bounds?.width() ?: metrics.widthPixels, bounds?.height() ?: metrics.heightPixels)
+            val dimensions = screenSize()
+            val size = captureSize(dimensions.first, dimensions.second)
             val imageReader = makeReader(size.first, size.second, handler)
             reader = imageReader
             display = capture.createVirtualDisplay("Phone Connect screen", size.first, size.second,
@@ -121,9 +123,31 @@ class ScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun captureSize(width: Int, height: Int): Pair<Int, Int> {
-        val scale = minOf(1.0, 960.0 / maxOf(width, height))
-        return maxOf(1, (width * scale).toInt()) to maxOf(1, (height * scale).toInt())
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Captured-content resize callbacks are only available from Android 14.
+        if (Build.VERSION.SDK_INT >= 34) return
+        val capture = projection ?: return
+        val handler = thread?.let { Handler(it.looper) } ?: return
+        handler.post {
+            if (stopping || projection !== capture) return@post
+            try {
+                val size = screenSize()
+                resize(capture, size.first, size.second, handler)
+            } catch (_: Exception) { Handler(mainLooper).post { stopSelf() } }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun screenSize(): Pair<Int, Int> {
+        val manager = getSystemService(WindowManager::class.java)
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bounds = manager.maximumWindowMetrics.bounds
+            return bounds.width() to bounds.height()
+        }
+        val size = Point()
+        manager.defaultDisplay.getRealSize(size)
+        return size.x to size.y
     }
 
     @Synchronized
@@ -200,6 +224,11 @@ class ScreenCaptureService : Service() {
         private const val CONSENT = "consent"
         private const val REQUEST = "request"
         private const val STOP = "stop"
+
+        internal fun captureSize(width: Int, height: Int): Pair<Int, Int> {
+            val scale = minOf(1.0, 960.0 / maxOf(width, height))
+            return maxOf(1, (width * scale).toInt()) to maxOf(1, (height * scale).toInt())
+        }
 
         fun start(context: Context, peer: String, consent: Intent, request: String?) {
             val intent = Intent(context, ScreenCaptureService::class.java)
