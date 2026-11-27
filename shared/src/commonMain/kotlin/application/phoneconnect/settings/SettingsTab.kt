@@ -1,0 +1,116 @@
+package application.phoneconnect.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import application.phoneconnect.model.DevicePlatform
+import application.phoneconnect.pairing.PairingState
+import application.phoneconnect.pairing.PhoneConnectController
+import application.phoneconnect.pairing.ThemePreference
+
+@Composable
+internal fun SettingsTab(
+    state: PairingState,
+    controller: PhoneConnectController,
+    name: String,
+    onNameChange: (String) -> Unit,
+) {
+    Text("Appearance", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ThemePreference.entries.forEach { theme ->
+            FilterChip(
+                state.theme == theme,
+                { controller.setTheme(theme) },
+                { Text(theme.name) },
+            )
+        }
+    }
+    HorizontalDivider()
+    Text("Device name", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+    OutlinedTextField(
+        name,
+        { onNameChange(it.take(64)) },
+        label = { Text("Device name") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Button(
+        { controller.rename(name) },
+        enabled = name.isNotBlank(),
+    ) { Text("Save name") }
+    HorizontalDivider()
+    Text("Clipboard", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+    ClipboardSettings(state, controller)
+}
+
+@Composable
+private fun ClipboardSettings(
+    state: PairingState,
+    controller: PhoneConnectController,
+) {
+    Text(
+        if (state.device.platform ==
+            DevicePlatform.Windows
+        ) {
+            "Copy text on this PC to sync it to connected phones. Phone Connect can stay minimized."
+        } else {
+            "To send text from this phone, open Phone Connect and tap Send clipboard."
+        },
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+    if (state.device.platform == DevicePlatform.Windows) {
+        ClipboardSwitch("Sync PC clipboard to phone", state.syncClipboardToPhone, controller::setSyncClipboardToPhone)
+        Text(
+            "Sync starts with your next copy. It sends new text copied in other Windows apps to connected phones.",
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+    }
+    ClipboardSwitch("Automatically copy received text", state.autoCopyClipboard, controller::setAutoCopyClipboard)
+    Text(
+        if (state.device.platform ==
+            DevicePlatform.Android
+        ) {
+            "While connected, text is ready to paste in other apps. A connection notification keeps receiving active in the background."
+        } else {
+            "While connected, text is ready to paste in other apps. Keep Phone Connect running or minimized."
+        },
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+    Text(
+        "The latest five received items stay in clipboard history until you remove them or restart the app.",
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+    Text(
+        "PC control is in Control. Screen sharing is in Screen.",
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+}
+
+@Composable
+private fun ClipboardSwitch(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onBackground)
+        Switch(checked, onCheckedChange, Modifier.semantics { contentDescription = label })
+    }
+}

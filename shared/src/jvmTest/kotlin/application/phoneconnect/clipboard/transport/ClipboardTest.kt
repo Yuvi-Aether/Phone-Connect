@@ -32,18 +32,30 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
 class ClipboardTest {
-    private val peer = DeviceIdentity("9b053ce0-a232-4d0c-a82f-9353eb40a664", "Test PC", DevicePlatform.Windows)
+    private val peer =
+        DeviceIdentity("9b053ce0-a232-4d0c-a82f-9353eb40a664", "Test PC", DevicePlatform.Windows)
     private val id = "d04b5ca7-339d-4c11-9e6f-f4605bad224a"
 
     private class Session(peer: DeviceIdentity) : AutoCloseable {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val flushed = CompletableDeferred<Unit>()
         val output = object : ByteArrayOutputStream() {
-            override fun flush() { flushed.complete(Unit) }
+            override fun flush() {
+                flushed.complete(Unit)
+            }
         }
         var received: ReceivedClipboard? = null
         val messages = java.util.concurrent.CopyOnWriteArrayList<String>()
-        val clipboard = Clipboard(Socket(), DataOutputStream(output), scope, peer, { received = it }, {}, messages::add)
+        val clipboard = Clipboard(
+            Socket(),
+            DataOutputStream(output),
+            scope,
+            peer,
+            { received = it },
+            {},
+            messages::add
+        )
+
         override fun close() {
             clipboard.close()
             scope.cancel()
@@ -58,7 +70,11 @@ class ClipboardTest {
             val frame = ByteArrayOutputStream().apply {
                 DataOutputStream(this).apply { writeUTF(id); writeInt(bytes.size); write(bytes) }
             }
-            assertTrue(session.clipboard.handle("CLIPBOARD_TEXT", DataInputStream(frame.toByteArray().inputStream()), peer))
+            assertTrue(
+                session.clipboard.handle(
+                    "CLIPBOARD_TEXT", DataInputStream(frame.toByteArray().inputStream()), peer
+                )
+            )
             assertEquals(text, session.received?.text)
             DataInputStream(session.output.toByteArray().inputStream()).use {
                 assertEquals("CLIPBOARD_RECEIVED", it.readUTF())
@@ -76,14 +92,18 @@ class ClipboardTest {
                     DataOutputStream(this).apply { writeUTF(id); writeInt(size) }
                 }
                 assertFailsWith<IllegalArgumentException> {
-                    session.clipboard.handle("CLIPBOARD_TEXT", DataInputStream(frame.toByteArray().inputStream()), peer)
+                    session.clipboard.handle(
+                        "CLIPBOARD_TEXT", DataInputStream(frame.toByteArray().inputStream()), peer
+                    )
                 }
             }
             val invalidUtf8 = ByteArrayOutputStream().apply {
                 DataOutputStream(this).apply { writeUTF(id); writeInt(1); writeByte(0xFF) }
             }
             assertFailsWith<java.nio.charset.CharacterCodingException> {
-                session.clipboard.handle("CLIPBOARD_TEXT", DataInputStream(invalidUtf8.toByteArray().inputStream()), peer)
+                session.clipboard.handle(
+                    "CLIPBOARD_TEXT", DataInputStream(invalidUtf8.toByteArray().inputStream()), peer
+                )
             }
             assertEquals(null, session.received)
             assertEquals(0, session.output.size())
@@ -91,16 +111,21 @@ class ClipboardTest {
     }
 
     @Test
-    fun closeReleasesPendingSendAndUnknownFramesAreLeftForOtherFeatures() = runBlocking(Dispatchers.IO) {
-        Session(peer).use { session ->
-            assertFalse(session.clipboard.handle("PING", DataInputStream(ByteArray(0).inputStream()), peer))
-            session.clipboard.send("Pending")
-            assertTrue(session.clipboard.isSending)
-            session.clipboard.close()
-            withTimeout(1000.milliseconds) { while (session.clipboard.isSending) delay(10.milliseconds) }
-            assertFalse(session.clipboard.isSending)
+    fun closeReleasesPendingSendAndUnknownFramesAreLeftForOtherFeatures() =
+        runBlocking(Dispatchers.IO) {
+            Session(peer).use { session ->
+                assertFalse(
+                    session.clipboard.handle(
+                        "PING", DataInputStream(ByteArray(0).inputStream()), peer
+                    )
+                )
+                session.clipboard.send("Pending")
+                assertTrue(session.clipboard.isSending)
+                session.clipboard.close()
+                withTimeout(1000.milliseconds) { while (session.clipboard.isSending) delay(10.milliseconds) }
+                assertFalse(session.clipboard.isSending)
+            }
         }
-    }
 
     @Test
     fun sendReportsWhetherDeliveryWasAccepted() {
@@ -128,16 +153,17 @@ class ClipboardTest {
     }
 
     @Test
-    fun cancellationWhileAwaitingAcknowledgementClearsSendingWithoutReportingFailure() = runBlocking(Dispatchers.IO) {
-        Session(peer).use { session ->
-            session.clipboard.send("Waiting for acknowledgement")
-            withTimeout(5000.milliseconds) { session.flushed.await() }
-            session.scope.cancel()
-            withTimeout(5000.milliseconds) { session.scope.coroutineContext.job.join() }
-            assertFalse(session.clipboard.isSending)
-            assertEquals(listOf("Sending clipboard to Test PC…"), session.messages.toList())
+    fun cancellationWhileAwaitingAcknowledgementClearsSendingWithoutReportingFailure() =
+        runBlocking(Dispatchers.IO) {
+            Session(peer).use { session ->
+                session.clipboard.send("Waiting for acknowledgement")
+                withTimeout(5000.milliseconds) { session.flushed.await() }
+                session.scope.cancel()
+                withTimeout(5000.milliseconds) { session.scope.coroutineContext.job.join() }
+                assertFalse(session.clipboard.isSending)
+                assertEquals(listOf("Sending clipboard to Test PC…"), session.messages.toList())
+            }
         }
-    }
 
     @Test
     fun unacknowledgedClipboardTimesOutAndClearsSending() = runBlocking(Dispatchers.IO) {
@@ -146,7 +172,9 @@ class ClipboardTest {
             withTimeout(30_000.milliseconds) {
                 while (session.clipboard.isSending) delay(10.milliseconds)
             }
-            assertEquals("Clipboard delivery could not be confirmed. Try again.", session.messages.last())
+            assertEquals(
+                "Clipboard delivery could not be confirmed. Try again.", session.messages.last()
+            )
         }
     }
 

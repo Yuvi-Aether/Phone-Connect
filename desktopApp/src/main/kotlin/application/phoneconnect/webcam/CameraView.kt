@@ -25,12 +25,21 @@ internal fun CameraView(camera: VirtualCamera, controller: PhoneConnectControlle
     val state by controller.state.collectAsState()
     val frame = state.webcamFrames.values.firstOrNull()
     val preview by produceState<ImageBitmap?>(null, frame) {
-        value = frame?.let { withContext(Dispatchers.Default) { runCatching { cameraImage(it).toComposeImageBitmap() }.getOrNull() } }
+        value =
+            frame?.let { withContext(Dispatchers.Default) { runCatching { cameraImage(it).toComposeImageBitmap() }.getOrNull() } }
     }
-    Text(status.message.ifEmpty { if (status.installed) "Camera ready" else "Preparing camera…" },
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground)
+    Text(
+        status.message.ifEmpty { if (status.installed) "Camera ready" else "Preparing camera…" },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onBackground
+    )
     if (!status.installed && status.message.isNotEmpty()) TextButton(camera::install) { Text("Retry") }
     preview?.let {
-        Image(it, "Live phone camera preview", Modifier.fillMaxWidth().heightIn(max = 360.dp), contentScale = ContentScale.Fit)
+        Image(
+            it,
+            "Live phone camera preview",
+            Modifier.fillMaxWidth().heightIn(max = 360.dp),
+            contentScale = ContentScale.Fit
+        )
     }
 }

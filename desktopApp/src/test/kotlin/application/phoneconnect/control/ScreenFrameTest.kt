@@ -55,7 +55,11 @@ class ScreenFrameTest {
                     val bitmap = screenFrame(input) { bytes ->
                         val request = Decode(bytes[0].toInt())
                         started.send(request)
-                        try { request.result.await() } finally { request.finished.complete(Unit) }
+                        try {
+                            request.result.await()
+                        } finally {
+                            request.finished.complete(Unit)
+                        }
                     }
                     SideEffect {
                         applied.trySend(input?.first()?.toInt() ?: 0)
@@ -67,22 +71,29 @@ class ScreenFrameTest {
                 for (id in 2..3) {
                     frame.value = byteArrayOf(id.toByte())
                     Snapshot.sendApplyNotifications()
-                    while (applied.receive() != id) { }
+                    while (applied.receive() != id) {
+                    }
                 }
-                assertTrue(started.tryReceive().isFailure, "New frames must not restart an active decode")
+                assertTrue(
+                    started.tryReceive().isFailure, "New frames must not restart an active decode"
+                )
                 val firstBitmap = ImageBitmap(1, 1)
                 first.result.complete(firstBitmap)
-                while (rendered.receive() !== firstBitmap) { }
+                while (rendered.receive() !== firstBitmap) {
+                }
                 val latest = started.receive()
                 assertEquals(3, latest.id, "Only the newest waiting frame should be decoded")
                 val latestBitmap = ImageBitmap(2, 1)
                 latest.result.complete(latestBitmap)
-                while (rendered.receive() !== latestBitmap) { }
+                while (rendered.receive() !== latestBitmap) {
+                }
 
                 frame.value = null
                 Snapshot.sendApplyNotifications()
-                while (applied.receive() != 0) { }
-                while (rendered.receive() != null) { }
+                while (applied.receive() != 0) {
+                }
+                while (rendered.receive() != null) {
+                }
 
                 frame.value = byteArrayOf(4)
                 Snapshot.sendApplyNotifications()

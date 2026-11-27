@@ -16,7 +16,11 @@ private interface ClipboardUser32 : StdCallLibrary {
 }
 
 internal class WindowsClipboardSource : ClipboardChangeSource {
-    private val native by lazy { Native.load("user32", ClipboardUser32::class.java, W32APIOptions.DEFAULT_OPTIONS) }
+    private val native by lazy {
+        Native.load(
+            "user32", ClipboardUser32::class.java, W32APIOptions.DEFAULT_OPTIONS
+        )
+    }
     private val processId by lazy { Kernel32.INSTANCE.GetCurrentProcessId() }
 
     override fun sequence(): Long = native.GetClipboardSequenceNumber().toLong() and 0xffffffffL
@@ -34,7 +38,9 @@ internal class WindowsClipboardSource : ClipboardChangeSource {
             val ownClipboard = isOwnedByPhoneConnect()
             val text = if (ownClipboard) null else {
                 val clipboard = Toolkit.getDefaultToolkit().systemClipboard
-                if (clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor)) clipboard.getData(DataFlavor.stringFlavor) as String
+                if (clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor)) clipboard.getData(
+                    DataFlavor.stringFlavor
+                ) as String
                 else null
             }
             val after = sequence()

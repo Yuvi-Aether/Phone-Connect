@@ -1,0 +1,83 @@
+config:
+  validation: true
+  warningsAsErrors: true
+
+console-reports:
+  active: false
+
+complexity:
+  active: true
+  CognitiveComplexMethod:
+    active: true
+    allowedComplexity: 15
+  CyclomaticComplexMethod:
+    active: true
+    allowedComplexity: 15
+  LongMethod:
+    active: true
+    allowedLines: 60
+  LargeClass:
+    active: true
+    allowedLines: 600
+  LongParameterList:
+    active: true
+    allowedFunctionParameters: 8
+    allowedConstructorParameters: 8
+    ignoreDefaultParameters: true
+  NestedBlockDepth:
+    active: true
+    allowedDepth: 4
+
+coroutines:
+  active: true
+  GlobalCoroutineUsage:
+    active: true
+  InjectDispatcher:
+    # Platform adapters intentionally select I/O and UI dispatchers.
+    active: false
+  SleepInsteadOfDelay:
+    active: true
+  SuspendFunSwallowedCancellation:
+    active: true
+  SuspendFunInFinallySection:
+    active: true
+  SuspendFunWithCoroutineScopeReceiver:
+    active: true
+
+exceptions:
+  active: true
+  ErrorUsageWithThrowable:
+    active: true
+  SwallowedException:
+    active: true
+  TooGenericExceptionCaught:
+    active: true
+  TooGenericExceptionThrown:
+    active: true
+  PrintStackTrace:
+    active: true
+  ReturnFromFinally:
+    active: true
+  ThrowingExceptionFromFinally:
+    active: true
+
+performance:
+  active: true
+
+potential-bugs:
+  active: true
+  MissingUseCall:
+    active: true
+
+# ktlint owns naming and formatting. Do not add detekt's ktlint-wrapper ruleset.
+naming:
+  active: false
+
+style:
+  active: true
+  MaxLineLength:
+    active: false
+  NewLineAtEndOfFile:
+    active: false
+  WildcardImport:
+    active: false

@@ -20,8 +20,18 @@ class KeyboardTest {
     fun textEditsRejectUnboundedDeletesAndInvalidPayloads() {
         assertFailsWith<IllegalArgumentException> { RemoteInput(InputKind.TextEdit, -1) }
         assertFailsWith<IllegalArgumentException> { RemoteInput(InputKind.TextEdit, 4097) }
-        assertFailsWith<IllegalArgumentException> { RemoteInput(InputKind.TextEdit, text = "x".repeat(4097)) }
-        assertFailsWith<IllegalArgumentException> { RemoteInput(InputKind.TextEdit, text = "\u0000") }
+        assertFailsWith<IllegalArgumentException> {
+            RemoteInput(
+                InputKind.TextEdit,
+                text = "x".repeat(4097),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            RemoteInput(
+                InputKind.TextEdit,
+                text = "\u0000",
+            )
+        }
         assertFailsWith<IllegalArgumentException> { RemoteInput(InputKind.TextEdit) }
     }
 }

@@ -32,7 +32,8 @@ class KeyboardRepeatTest {
         } finally {
             hold.cancelAndJoin()
         }
-        while (deletes.tryReceive().isSuccess) { }
+        while (deletes.tryReceive().isSuccess) {
+        }
         assertNull(withTimeoutOrNull(160) { deletes.receive() })
     }
 }

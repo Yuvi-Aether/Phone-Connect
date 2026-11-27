@@ -15,7 +15,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 
-internal data class ClipboardSnapshot(val sequence: Long, val text: String?, val ownedByPhoneConnect: Boolean = false)
+internal data class ClipboardSnapshot(
+    val sequence: Long, val text: String?, val ownedByPhoneConnect: Boolean = false
+)
 
 internal interface ClipboardChangeSource {
     fun sequence(): Long
@@ -23,9 +25,11 @@ internal interface ClipboardChangeSource {
 }
 
 private fun PairingState.syncRecipients(): Set<String> {
-    val connected = connections.filter { it.status == ConnectionStatus.Connected }.map { it.deviceId }.toSet()
-    return trustedDevices.filter { it.identity.platform == DevicePlatform.Android &&
-        it.identity.id in connected && it.identity.id in clipboardPeers }.map { it.identity.id }.toSet()
+    val connected =
+        connections.filter { it.status == ConnectionStatus.Connected }.map { it.deviceId }.toSet()
+    return trustedDevices.filter {
+        it.identity.platform == DevicePlatform.Android && it.identity.id in connected && it.identity.id in clipboardPeers
+    }.map { it.identity.id }.toSet()
 }
 
 /** One bounded pending clip, sent once to each phone connected when that clip was copied. */
@@ -68,7 +72,9 @@ internal class ClipboardSyncPump(
             if (!snapshot.ownedByPhoneConnect && !text.isNullOrEmpty()) {
                 val valid = text.length <= MAX_CLIPBOARD_BYTES && try {
                     text.encodeToByteArray(throwOnInvalidSequence = true).size <= MAX_CLIPBOARD_BYTES
-                } catch (_: java.nio.charset.CharacterCodingException) { false }
+                } catch (_: java.nio.charset.CharacterCodingException) {
+                    false
+                }
                 if (valid) {
                     pendingText = text
                     pendingRecipients.addAll(recipients)
@@ -96,8 +102,10 @@ internal class ClipboardSync(controller: PhoneConnectController) : AutoCloseable
         if (Platform.isWindows()) scope.launch {
             val pump = ClipboardSyncPump(WindowsClipboardSource(), { peer, text ->
                 val current = controller.state.value
-                scope.isActive && current.syncClipboardToPhone && peer in current.syncRecipients() &&
-                    peer !in current.clipboardSending && controller.sendClipboard(peer, text)
+                scope.isActive && current.syncClipboardToPhone && peer in current.syncRecipients() && peer !in current.clipboardSending && controller.sendClipboard(
+                    peer,
+                    text
+                )
             }, controller::reportError)
             var readErrorReported = false
             while (true) {
@@ -118,5 +126,7 @@ internal class ClipboardSync(controller: PhoneConnectController) : AutoCloseable
         }
     }
 
-    override fun close() { scope.cancel() }
+    override fun close() {
+        scope.cancel()
+    }
 }

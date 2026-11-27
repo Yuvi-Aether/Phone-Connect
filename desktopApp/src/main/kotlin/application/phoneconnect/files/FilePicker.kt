@@ -51,13 +51,15 @@ private fun showWindowsFilePicker(owner: HWND, title: String): File? {
     COMUtils.checkRC(Ole32.INSTANCE.CoInitializeEx(null, Ole32.COINIT_APARTMENTTHREADED))
     try {
         val pointer = PointerByReference()
-        COMUtils.checkRC(Ole32.INSTANCE.CoCreateInstance(
-            Guid.CLSID("{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}"),
-            null,
-            WTypes.CLSCTX_INPROC_SERVER,
-            Guid.IID("{D57C7288-D4AD-4768-BE02-9D969532D960}"),
-            pointer,
-        ))
+        COMUtils.checkRC(
+            Ole32.INSTANCE.CoCreateInstance(
+                Guid.CLSID("{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}"),
+                null,
+                WTypes.CLSCTX_INPROC_SERVER,
+                Guid.IID("{D57C7288-D4AD-4768-BE02-9D969532D960}"),
+                pointer,
+            )
+        )
         val dialog = WindowsOpenDialog(checkNotNull(pointer.value))
         try {
             dialog.configure(title)
@@ -90,7 +92,11 @@ private class WindowsOpenDialog(pointer: Pointer) : Unknown(pointer) {
         val result = PointerByReference()
         COMUtils.checkRC(invoke(20, result)) // IFileDialog.GetResult
         val item = WindowsShellItem(checkNotNull(result.value))
-        return try { File(item.fileSystemPath()) } finally { item.Release() }
+        return try {
+            File(item.fileSystemPath())
+        } finally {
+            item.Release()
+        }
     }
 
     private fun invoke(method: Int, vararg arguments: Any?): HRESULT =
@@ -100,10 +106,16 @@ private class WindowsOpenDialog(pointer: Pointer) : Unknown(pointer) {
 private class WindowsShellItem(pointer: Pointer) : Unknown(pointer) {
     fun fileSystemPath(): String {
         val path = PointerByReference()
-        COMUtils.checkRC(_invokeNativeObject(
-            5, arrayOf(pointer, 0x80058000.toInt(), path), HRESULT::class.java,
-        ) as HRESULT) // IShellItem.GetDisplayName, SIGDN_FILESYSPATH
+        COMUtils.checkRC(
+            _invokeNativeObject(
+                5, arrayOf(pointer, 0x80058000.toInt(), path), HRESULT::class.java,
+            ) as HRESULT
+        ) // IShellItem.GetDisplayName, SIGDN_FILESYSPATH
         val value = checkNotNull(path.value)
-        return try { value.getWideString(0) } finally { Ole32.INSTANCE.CoTaskMemFree(value) }
+        return try {
+            value.getWideString(0)
+        } finally {
+            Ole32.INSTANCE.CoTaskMemFree(value)
+        }
     }
 }

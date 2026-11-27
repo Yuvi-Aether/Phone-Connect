@@ -1,3 +1,4 @@
+import dev.detekt.gradle.Detekt
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -5,6 +6,8 @@ plugins {
     alias(libs.plugins.androidMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.ktlint)
+    alias(libs.plugins.detekt)
 }
 
 kotlin {
@@ -67,4 +70,9 @@ kotlin {
 
 dependencies {
     androidRuntimeClasspath(libs.compose.uiTooling)
+}
+
+tasks.withType<Detekt>().matching { it.name in setOf("detektMainJvm", "detektMainAndroid") }.configureEach {
+    // shortcut: Detekt #9602 misreads expect/actual pairs; remove when its KMP fragment support is fixed.
+    exclude("**/control/Touchpad.kt", "**/control/Touchpad.android.kt", "**/control/Touchpad.jvm.kt")
 }

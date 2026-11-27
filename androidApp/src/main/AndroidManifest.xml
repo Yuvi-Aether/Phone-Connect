@@ -30,6 +30,8 @@
             android:foregroundServiceType="mediaProjection" android:stopWithTask="true"/>
         <service android:name=".webcam.CameraService" android:exported="false"
             android:foregroundServiceType="camera" android:stopWithTask="true"/>
+        <activity android:name=".gamepad.GamepadActivity" android:exported="false"
+            android:screenOrientation="sensorLandscape"/>
         <activity
                 android:exported="true"
                 android:name=".MainActivity">

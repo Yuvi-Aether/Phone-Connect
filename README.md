@@ -14,7 +14,7 @@ Normal builds and launches do not need Visual Studio, a C++ compiler, PowerShell
 OBS, a separate camera installer, or additional runtime downloads. Kotlin owns capture,
 consent, networking, UI, and the Windows sender; the bundled native component provides
 the Windows camera interface. The packaged Windows app includes its Java runtime.
-Optional native-component maintenance is documented in [desktopApp/native/README.md](desktopApp/native/README.md).
+Optional native-component maintenance is documented in [desktopApp/native/camera/README.md](desktopApp/native/camera/README.md).
 
 On Windows, from the repository root:
 
@@ -214,6 +214,68 @@ longest image edge to 960 pixels and includes no audio.
 Android-protected content can appear blank. Windows input is subject to normal OS restrictions
 for elevated applications and secure desktop prompts.
 
+## GameMode (Phase 6 complete)
+
+Phase 6 is complete for the current release. Windows uses the ViGEmBus backend described below.
+Driver-free XInput support, broader game compatibility testing, and end-to-end latency benchmarks
+remain follow-up work.
+
+On Windows x64, open **GameMode**. If the driver is needed, select **Set up GameMode**
+and approve the Windows administrator prompt. The app image contains the signed
+ViGEmBus 1.22.0 package, so this step can run offline. An installed, compatible
+driver is reused. ViGEmBus is retired. [ViGEmBus release](https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0)
+
+Connect the paired phone and PC from **Devices**. On Android, open **GameMode**,
+then open the controller menu and choose **Connect PC**. In the Windows **GameMode** tab,
+select **Allow once** for this session or **Allow always** for this paired phone.
+Use **Revoke** in the tab to require approval again. Up to four approved phones
+can play at once, with a separate Xbox 360 controller for each phone. Physical
+controllers share the four Windows XInput slots.
+Use **Disconnect** or **Exit GameMode** on a phone to remove that phone's controller.
+Switching apps keeps the controller connected and releases its inputs until you return.
+Leaving GameMode returns Phone Connect to the previous screen orientation.
+
+For wireless GameMode, connect the phone and PC to the same local Wi-Fi network.
+Updated apps send controller input on a dedicated authenticated UDP connection.
+GameMode targets **250 Hz** during play. The Windows GameMode tab shows the target
+and how many updates actually arrive per second. The game samples input on its own
+schedule. Older GameMode versions that predate UDP use TLS for controller input.
+
+Racing is the default layout. Open the controller menu with the three-dot button
+at the bottom left. Choose **Xbox**, **PlayStation**, **Racing**, or **Custom**.
+The menu stays open when you switch layouts. The PlayStation layout uses Xbox button labels.
+Tap the center of either PlayStation stick to click LS or RS.
+The PlayStation Home button and the controller icons in Xbox and Racing send the Xbox Guide input.
+Drag the PlayStation touchpad to move the right stick. Lift your finger to
+release it, or tap the pad to send View. The Xbox, PlayStation, and Racing
+layouts use the full landscape display and position controls around the camera cutout.
+Both sticks, stick clicks,
+the D-pad, face and shoulder buttons, and independent analog triggers share
+the same controller state. Slide a finger toward the top of a trigger to increase its travel.
+
+Select **Edit profile** in the controller menu to open the editor over the layout.
+Drag the **Edit profile** title to move the panel, or use **Hide** to set it aside.
+Use **Restore layout** to reset the current layout’s button positions, sizes, and visibility in the preview.
+Select **Save profile** to keep the changes for that layout on the phone.
+
+In a GameMode profile, open **Touch only** and choose **Tilt steering** or
+**Gyro aiming** when supported. Hold the phone in your playing position and tap
+**Recenter**. Gyro aiming keeps that center when you switch layouts and saves it for
+the next time you open GameMode on phones with a world-referenced rotation sensor.
+A touch on the corresponding stick or wheel takes over until
+released. With accelerometer steering, hold the screen upright enough to use it
+like a wheel. **Edit profile** has motion range, sensitivity, dead zone, and
+response curve settings. [Android motion sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion)
+
+In **Racing**, slide up on **Throttle** or **Brake** for more pedal travel.
+Use the pedals with the wheel and gear buttons at the same time. To change a
+binding, open **Edit profile**, select a control, choose its **Xbox output**,
+and save. Selecting an output swaps it with the control that already uses it.
+
+Building the Windows x64 image requires the Visual Studio C++ desktop tools
+and Windows SDK 10.0.26100. The first build fetches and verifies the pinned
+ViGEmClient source and driver package, then includes their notices in the image.
+
 ## Connection troubleshooting
 
 - The app uses TCP **47589** for connections and UDP **47589** for short-code discovery.
@@ -258,6 +320,60 @@ The initial trust anchor is the QR or random 12-character code shown on the PC. 
 credentials. Manual lookup proves knowledge of the code on both sides, binds the proof to the TLS certificate,
 and then uses the same pinned pairing flow as the QR.
 
+## Code quality
+
+ktlint and Detekt cover `androidApp`, `desktopApp`, and every Kotlin source set in `shared`, including
+`commonMain`, `commonTest`, `javaMain`, Android, and JVM sources. Root and module Gradle Kotlin scripts
+are checked by ktlint. Generated sources, build outputs, and Gradle caches are excluded.
+
+The version catalog pins ktlint Gradle plugin **14.2.0**, ktlint **1.8.0**, and Detekt **2.0.0-alpha.6**.
+These were selected for the existing Kotlin **2.4.21**, Gradle **9.5.1**, AGP **9.3.3**, and JDK **21**
+daemon configuration. The local Gradle launcher is Java **25.0.1**. Detekt's newer Android support is
+currently prerelease; the older 1.23.x line targets substantially older Kotlin and AGP versions.
+See the [Detekt compatibility table](https://detekt.dev/docs/introduction/compatibility/) and
+[ktlint Gradle release notes](https://github.com/JLLeitschuh/ktlint-gradle/releases/tag/v14.2.0).
+
+```powershell
+# Read-only analysis. Continue so all modules can produce reports even when findings exist.
+.\gradlew.bat codeQuality --continue
+
+# Quality checks plus the project's existing tests and Android verification.
+.\gradlew.bat check --continue
+
+# Build applications independently of outstanding quality findings.
+.\gradlew.bat :androidApp:assembleDebug :desktopApp:jar
+```
+
+Each module's `check` includes its `codeQuality` task. The root `check` includes all module checks.
+`codeQuality` runs both syntax analysis and the plugin's type-aware JVM and Android compilation tasks,
+including production and test variants. Common-only source sets receive syntax analysis and are also
+included in their supported platform compilations for type-aware checks.
+
+Detekt [issue #9602](https://github.com/detekt/detekt/issues/9602) affects the touchpad `expect`/`actual`
+declarations with Kotlin 2.4. The shared main compilation tasks exclude only `control/Touchpad.kt`,
+`control/Touchpad.android.kt`, and `control/Touchpad.jvm.kt` from type-aware analysis. Those three files
+remain covered by ktlint and the normal Detekt source-set tasks. Remove this limited workaround when
+the upstream fragment support is fixed. No application code is changed to accommodate the analyzer.
+
+`.editorconfig` controls ktlint formatting and naming, with Compose function naming supported.
+`config/detekt/detekt.yml` enables complexity, exception handling, cancellation safety, performance,
+resource management, and maintainability checks. Detekt's formatting wrapper is not installed, and its
+overlapping naming and layout checks are disabled. Analysis never formats or rewrites application code.
+
+Reports are generated per task in each module's ignored build directory:
+
+- `build/reports/ktlint`: plain text, Checkstyle XML, and SARIF.
+- `build/reports/detekt`: HTML, Checkstyle XML, Markdown, and SARIF.
+
+Existing violations are reported rather than silently baselined or globally ignored. A nonzero exit
+with findings is a failed quality gate, not a reason to refactor unrelated application logic in a
+tooling change. Format only files involved in the current change. Baseline generation and broad
+formatting require a separate review.
+
+No GitHub Actions workflow currently exists. A future workflow can run `codeQuality --continue` and
+`check --continue`, then upload `**/build/reports/ktlint/**` and `**/build/reports/detekt/**` even if a
+verification step fails.
+
 ## Tests
 
 ```powershell
@@ -276,3 +392,9 @@ read or replace the user's clipboard contents.
 These automated socket tests complement testing between a physical phone and PC.
 
 Protocol notes and validation results are recorded in `PHASE_1_STATUS.md`.
+
+## License
+
+Phone Connect is licensed under the [Apache License 2.0](LICENSE), except where otherwise noted.
+Third-party components retain their existing licenses and notices, including the
+[bundled camera components](desktopApp/src/main/resources/camera).

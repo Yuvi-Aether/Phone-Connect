@@ -24,7 +24,13 @@ private val random = SecureRandom()
 
 internal class ManualInvitation(val payload: PairingPayload) {
     val code: String = buildString {
-        repeat(PAIRING_CODE_LENGTH) { append(PAIRING_CODE_ALPHABET[random.nextInt(PAIRING_CODE_ALPHABET.length)]) }
+        repeat(PAIRING_CODE_LENGTH) {
+            append(
+                PAIRING_CODE_ALPHABET[random.nextInt(
+                    PAIRING_CODE_ALPHABET.length
+                )]
+            )
+        }
     }
     private val salt = randomBytes(SALT_BYTES)
     private val key = deriveKey(code, salt)
@@ -38,7 +44,9 @@ internal class ManualInvitation(val payload: PairingPayload) {
         output.writeBlock(proof(key, payload.certificateFingerprint, phoneNonce, pcNonce, "pc"))
         output.flush()
         val phoneProof = input.readExactBlock(NONCE_BYTES)
-        return MessageDigest.isEqual(phoneProof, proof(key, payload.certificateFingerprint, phoneNonce, pcNonce, "phone"))
+        return MessageDigest.isEqual(
+            phoneProof, proof(key, payload.certificateFingerprint, phoneNonce, pcNonce, "phone")
+        )
     }
 }
 

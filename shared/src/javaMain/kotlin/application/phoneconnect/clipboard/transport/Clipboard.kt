@@ -81,8 +81,10 @@ internal class Clipboard(
                     delivery.received.await()
                     true
                 } ?: false
-                if (!closed.get()) report(if (confirmed) "Clipboard sent to ${peer.name}."
-                    else "Clipboard delivery could not be confirmed. Try again.")
+                if (!closed.get()) report(
+                    if (confirmed) "Clipboard sent to ${peer.name}."
+                    else "Clipboard delivery could not be confirmed. Try again."
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: IOException) {
@@ -106,7 +108,8 @@ internal class Clipboard(
             pending.get()?.takeIf { it.id == id }?.received?.complete(Unit)
             return true
         }
-        val text = input.readBlock(MAX_CLIPBOARD_BYTES).decodeToString(throwOnInvalidSequence = true)
+        val text =
+            input.readBlock(MAX_CLIPBOARD_BYTES).decodeToString(throwOnInvalidSequence = true)
         require(text.isNotEmpty()) { "Empty clipboard frame" }
         onReceived(ReceivedClipboard(id, sender, text))
         synchronized(socket) {

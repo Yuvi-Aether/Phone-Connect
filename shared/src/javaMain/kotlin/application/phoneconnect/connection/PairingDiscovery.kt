@@ -19,8 +19,10 @@ internal fun servePairingDiscovery(socket: DatagramSocket, hasInvitation: () -> 
     while (!socket.isClosed) {
         val packet = DatagramPacket(buffer, buffer.size)
         socket.receive(packet)
-        if (packet.length != queryPrefix.size + DISCOVERY_NONCE_BYTES ||
-            !buffer.copyOfRange(0, queryPrefix.size).contentEquals(queryPrefix) || !hasInvitation()
+        if (packet.length != queryPrefix.size + DISCOVERY_NONCE_BYTES || !buffer.copyOfRange(
+                0,
+                queryPrefix.size
+            ).contentEquals(queryPrefix) || !hasInvitation()
         ) continue
         val host = packet.address.hostAddress ?: continue
         if (runCatching { Endpoint(host, packet.port) }.isFailure) continue
@@ -29,7 +31,9 @@ internal fun servePairingDiscovery(socket: DatagramSocket, hasInvitation: () -> 
     }
 }
 
-internal fun findPairingEndpoints(port: Int, broadcastAddresses: List<InetAddress> = localBroadcasts()): List<Endpoint> {
+internal fun findPairingEndpoints(
+    port: Int, broadcastAddresses: List<InetAddress> = localBroadcasts()
+): List<Endpoint> {
     val nonce = ByteArray(DISCOVERY_NONCE_BYTES).also(SecureRandom()::nextBytes)
     val request = queryPrefix + nonce
     val expected = replyPrefix + nonce
@@ -50,8 +54,9 @@ internal fun findPairingEndpoints(port: Int, broadcastAddresses: List<InetAddres
             } catch (_: SocketTimeoutException) {
                 break
             }
-            if (packet.port != port || packet.length != expected.size ||
-                !packet.data.copyOf(expected.size).contentEquals(expected)
+            if (packet.port != port || packet.length != expected.size || !packet.data.copyOf(
+                    expected.size
+                ).contentEquals(expected)
             ) continue
             val host = packet.address.hostAddress ?: continue
             runCatching { Endpoint(host, port) }.getOrNull()?.let { endpoints.add(it) }
@@ -62,8 +67,7 @@ internal fun findPairingEndpoints(port: Int, broadcastAddresses: List<InetAddres
 
 private fun localBroadcasts(): List<InetAddress> {
     val directed = runCatching {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && !it.isLoopback }
+        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
             .flatMap { network -> network.interfaceAddresses.mapNotNull { it.broadcast } }
     }.getOrDefault(emptyList())
     return (directed + InetAddress.getByName("255.255.255.255")).distinct()

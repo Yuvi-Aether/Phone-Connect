@@ -4,6 +4,8 @@ plugins {
     alias(libs.plugins.kotlinJvm)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.ktlint)
+    alias(libs.plugins.detekt)
 }
 
 dependencies {
@@ -22,10 +24,27 @@ dependencies {
 val rebuildCamera by tasks.registering(Exec::class) {
     description = "Optionally rebuild the bundled Windows camera binaries from source."
     onlyIf { System.getProperty("os.name").startsWith("Windows") }
-    inputs.file("native/build-camera.ps1")
-    inputs.file("native/MICROSOFT-LICENSE.txt")
+    inputs.file("native/camera/build-camera.ps1")
+    inputs.file("native/camera/MICROSOFT-LICENSE.txt")
     outputs.dir(layout.projectDirectory.dir("src/main/resources/camera"))
-    commandLine("pwsh.exe", "-NoProfile", "-File", file("native/build-camera.ps1"))
+    commandLine("pwsh.exe", "-NoProfile", "-File", file("native/camera/build-camera.ps1"))
+}
+
+val gamepadBuild = layout.buildDirectory.dir("vigem-deps")
+val gamepadResources = gamepadBuild.map { it.dir("resources") }
+val buildWindowsGamepad by tasks.registering(Exec::class) {
+    val native = file("native/gamepad/vigem")
+    onlyIf { System.getProperty("os.name").startsWith("Windows") && System.getProperty("os.arch") == "amd64" }
+    inputs.files(native.resolve("build-runtime.ps1"), native.resolve("PhoneConnectGamepad.cpp"))
+    outputs.dir(gamepadResources)
+    commandLine("pwsh.exe", "-NoProfile", "-File", native.resolve("build-runtime.ps1"), gamepadBuild.get().asFile)
+}
+
+sourceSets.main {
+    resources.srcDir(gamepadResources)
+}
+tasks.processResources {
+    dependsOn(buildWindowsGamepad)
 }
 
 compose.desktop {

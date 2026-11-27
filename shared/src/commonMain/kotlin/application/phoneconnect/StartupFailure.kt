@@ -14,7 +14,10 @@ fun StartupFailure(message: String) {
     MaterialTheme {
         Surface {
             Column(Modifier.padding(24.dp)) {
-                Text("Phone Connect could not start", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "Phone Connect could not start",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
                 Text(message, Modifier.padding(vertical = 16.dp))
                 Text("Close and reopen the app. Check that local device storage is available.")
             }

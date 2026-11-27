@@ -11,6 +11,6 @@ foreach ($arch in @('x64', 'Win32')) {
     if (!$key) { throw 'Use Webcam > Install camera in the Windows app before running the capture check.' }
     try { $dll = $key.GetValue('') } finally { $key.Dispose() }
     $checkInput = if ($Live) { '--live' } else { $dll }
-    & (Join-Path $PSScriptRoot "../build/camera-check/$arch/CameraCheck.exe") $checkInput
+    & (Join-Path $PSScriptRoot "../../build/camera-check/$arch/CameraCheck.exe") $checkInput
     if ($LASTEXITCODE -ne 0) { throw "Camera capture check failed for $arch" }
 }

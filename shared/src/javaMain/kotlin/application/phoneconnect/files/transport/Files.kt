@@ -40,7 +40,9 @@ internal class Files(
     private val peer: DeviceIdentity,
     private val onProgress: (TransferProgress) -> Unit,
 ) {
-    private class Receipt(val offer: IncomingFile, val wireId: String, val progress: ProgressTracker) {
+    private class Receipt(
+        val offer: IncomingFile, val wireId: String, val progress: ProgressTracker
+    ) {
         var temporary: File? = null
         var stream: OutputStream? = null
         var buffer: ByteArray? = null
@@ -53,16 +55,20 @@ internal class Files(
         val accepted = CompletableDeferred<Boolean>()
         val saved = CompletableDeferred<Boolean>()
         val stage = AtomicReference(TransferStatus.Queued)
-        @Volatile var source: InputStream? = null
+
+        @Volatile
+        var source: InputStream? = null
 
         fun cancel(remote: Boolean): Boolean {
             var previous: TransferStatus
             do {
                 previous = stage.get()
-                if (previous != TransferStatus.Queued && previous != TransferStatus.InProgress &&
-                    !(remote && previous == TransferStatus.Saving)) return false
+                if (previous != TransferStatus.Queued && previous != TransferStatus.InProgress && !(remote && previous == TransferStatus.Saving)) return false
             } while (!stage.compareAndSet(previous, TransferStatus.Cancelled))
-            progress.status(TransferStatus.Cancelled, if (remote) "Cancelled by the receiving device" else "Transfer cancelled")
+            progress.status(
+                TransferStatus.Cancelled,
+                if (remote) "Cancelled by the receiving device" else "Transfer cancelled"
+            )
             accepted.complete(false)
             saved.complete(false)
             return true
@@ -91,7 +97,9 @@ internal class Files(
             if (!snapshot.isActive) return
             sampler?.cancel()
             sampler = null
-            snapshot = snapshot.copy(bytesTransferred = bytes, status = status, error = error, bytesPerSecond = 0)
+            snapshot = snapshot.copy(
+                bytesTransferred = bytes, status = status, error = error, bytesPerSecond = 0
+            )
             publish(snapshot)
             if (status == TransferStatus.InProgress) {
                 sampledBytes = bytes
@@ -136,7 +144,10 @@ internal class Files(
             }
             val id = UUID.randomUUID().toString()
             val progress = ProgressTracker(
-                TransferProgress(TransferRequest(id, peer.id, name, size), peer = peer), scope, onProgress)
+                TransferProgress(TransferRequest(id, peer.id, name, size), peer = peer),
+                scope,
+                onProgress
+            )
             Delivery(id, progress).also { outgoing = it }
         }
         delivery.progress.status(TransferStatus.Queued)
@@ -153,11 +164,16 @@ internal class Files(
                     if (delivery.stage.get() == TransferStatus.Cancelled) throw TransferCancelled()
                     delivery.stage.set(TransferStatus.Cancelled)
                     declined = true
-                    delivery.progress.status(TransferStatus.Cancelled, "Download declined or expired")
+                    delivery.progress.status(
+                        TransferStatus.Cancelled, "Download declined or expired"
+                    )
                     report("Download declined or expired for ${name}.")
                     return@launch
                 }
-                if (!delivery.stage.compareAndSet(TransferStatus.Queued, TransferStatus.InProgress)) {
+                if (!delivery.stage.compareAndSet(
+                        TransferStatus.Queued, TransferStatus.InProgress
+                    )
+                ) {
                     throw TransferCancelled()
                 }
                 open().use { source ->
@@ -191,20 +207,28 @@ internal class Files(
                     check(source.read() == -1) { "File size changed" }
                 }
                 delivery.source = null
-                if (!delivery.stage.compareAndSet(TransferStatus.InProgress, TransferStatus.Saving)) {
+                if (!delivery.stage.compareAndSet(
+                        TransferStatus.InProgress, TransferStatus.Saving
+                    )
+                ) {
                     throw TransferCancelled()
                 }
                 frame("FILE_END", delivery.id, delivery = delivery)
                 delivery.progress.status(TransferStatus.Saving)
                 if (delivery.saved.await()) {
-                    if (delivery.stage.compareAndSet(TransferStatus.Saving, TransferStatus.Completed)) {
+                    if (delivery.stage.compareAndSet(
+                            TransferStatus.Saving, TransferStatus.Completed
+                        )
+                    ) {
                         delivery.progress.status(TransferStatus.Completed)
                         report("Sent ${name}.")
                     } else throw TransferCancelled()
                 } else {
                     if (delivery.stage.get() == TransferStatus.Cancelled) throw TransferCancelled()
                     delivery.stage.set(TransferStatus.Failed)
-                    delivery.progress.status(TransferStatus.Failed, "The receiving device could not save the file")
+                    delivery.progress.status(
+                        TransferStatus.Failed, "The receiving device could not save the file"
+                    )
                     report("The receiving device could not save ${name}.")
                 }
             } catch (cancelled: CancellationException) {
@@ -249,9 +273,11 @@ internal class Files(
                 }
                 if (delivery?.cancel(remote = true) == true) closeSource(delivery)
             }
+
             "FILE_ACCEPT", "FILE_DECLINE" -> synchronized(lock) {
                 outgoing?.takeIf { it.id == id }?.accepted?.complete(command == "FILE_ACCEPT")
             }
+
             "FILE_SAVED", "FILE_FAILED" -> synchronized(lock) {
                 outgoing?.takeIf { it.id == id }?.saved?.complete(command == "FILE_SAVED")
             }
@@ -313,8 +339,12 @@ internal class Files(
             } else {
                 val offer = IncomingFile(UUID.randomUUID().toString(), sender, name, size)
                 val progress = ProgressTracker(
-                    TransferProgress(TransferRequest(offer.id, localId, name, size),
-                        direction = TransferDirection.Receiving, peer = sender), scope, onProgress)
+                    TransferProgress(
+                        TransferRequest(offer.id, localId, name, size),
+                        direction = TransferDirection.Receiving,
+                        peer = sender
+                    ), scope, onProgress
+                )
                 val receipt = Receipt(offer, id, progress)
                 incoming = receipt
                 progress.status(TransferStatus.Queued)
@@ -331,7 +361,9 @@ internal class Files(
 
     fun decide(id: String, approve: Boolean) {
         val (receipt, command) = synchronized(lock) {
-            val receipt = incoming?.takeIf { it.offer.id == id && it.stream == null && !it.cancelled } ?: return
+            val receipt =
+                incoming?.takeIf { it.offer.id == id && it.stream == null && !it.cancelled }
+                    ?: return
             receipt.timeout?.cancel()
             prompt(receipt.offer, false)
             if (!approve) {
@@ -355,7 +387,9 @@ internal class Files(
             frame(command, receipt.wireId)
         } catch (_: Exception) {
             synchronized(lock) {
-                if (incoming === receipt) discard(receipt, TransferStatus.Failed, "Connection interrupted")
+                if (incoming === receipt) discard(
+                    receipt, TransferStatus.Failed, "Connection interrupted"
+                )
             }
             runCatching { socket.close() }
         }
@@ -430,11 +464,18 @@ internal class Files(
     }
 
     private companion object {
-        val COMMANDS = setOf("FILE_OFFER", "FILE_ACCEPT", "FILE_DECLINE", "FILE_DATA", "FILE_END",
-            "FILE_CANCEL", "FILE_SAVED", "FILE_FAILED")
+        val COMMANDS = setOf(
+            "FILE_OFFER",
+            "FILE_ACCEPT",
+            "FILE_DECLINE",
+            "FILE_DATA",
+            "FILE_END",
+            "FILE_CANCEL",
+            "FILE_SAVED",
+            "FILE_FAILED"
+        )
         val illegal = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
-        fun validName(name: String) = name.isNotBlank() && name.length <= 200 &&
-            !name.endsWith('.') && !name.endsWith(' ') &&
-            name.none { it in illegal || it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
+        fun validName(name: String) =
+            name.isNotBlank() && name.length <= 200 && !name.endsWith('.') && !name.endsWith(' ') && name.none { it in illegal || it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
     }
 }

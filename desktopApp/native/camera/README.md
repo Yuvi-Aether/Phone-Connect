@@ -24,7 +24,7 @@ For an optional real DirectShow consumer check, keep the Windows app open, stop 
 and run:
 
 ```powershell
-pwsh -File desktopApp/native/check-camera.ps1
+pwsh -File desktopApp/native/camera/check-camera.ps1
 ```
 
 This compiles a diagnostic consumer for both architectures and checks enumeration,

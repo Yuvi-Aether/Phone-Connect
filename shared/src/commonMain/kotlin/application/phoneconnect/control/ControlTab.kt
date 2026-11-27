@@ -20,11 +20,27 @@ import application.phoneconnect.pairing.PhoneConnectController
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun ControlTab(state: PairingState, controller: PhoneConnectController) {
-    val connected = state.connections.filter { it.status == ConnectionStatus.Connected }.map { it.deviceId }.toSet()
+fun ControlTab(
+    state: PairingState,
+    controller: PhoneConnectController,
+) {
+    val connected =
+        state.connections
+            .filter { it.status == ConnectionStatus.Connected }
+            .map { it.deviceId }
+            .toSet()
     val peers = state.trustedDevices.filter { it.identity.id in connected }
-    Text("Control", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
-    if (peers.isEmpty()) Text("Connect a trusted device from Devices to start.", color = MaterialTheme.colorScheme.onBackground)
+    Text(
+        "Control",
+        style = MaterialTheme.typography.headlineSmall,
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+    if (peers.isEmpty()) {
+        Text(
+            "Connect a trusted device from Devices to start.",
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+    }
     peers.forEach { peer ->
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -33,26 +49,57 @@ fun ControlTab(state: PairingState, controller: PhoneConnectController) {
                     Text("Update both apps and reconnect to use Control.")
                     return@Column
                 }
-                val control = state.remoteSessions.find { it.peerId == peer.identity.id && it.feature == RemoteFeature.Control }
+                val control =
+                    state.remoteSessions.find { it.peerId == peer.identity.id && it.feature == RemoteFeature.Control }
                 Text("PC touchpad and keyboard", style = MaterialTheme.typography.titleMedium)
                 when (control?.phase) {
                     RemotePhase.AwaitingConsent -> {
                         Text("Allow ${peer.identity.name} to move the pointer, click, scroll, and type on this PC?")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button({ controller.approveRemote(peer.identity.id, RemoteFeature.Control, true) }) { Text("Allow once") }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button({
+                                controller.approveRemote(
+                                    peer.identity.id,
+                                    RemoteFeature.Control,
+                                    true,
+                                )
+                            }) { Text("Allow once") }
                             OutlinedButton({
                                 controller.setAlwaysAllowControl(peer.identity.id, true)
-                                controller.approveRemote(peer.identity.id, RemoteFeature.Control, true)
+                                controller.approveRemote(
+                                    peer.identity.id,
+                                    RemoteFeature.Control,
+                                    true,
+                                )
                             }) { Text("Always allow") }
-                            OutlinedButton({ controller.approveRemote(peer.identity.id, RemoteFeature.Control, false) }) { Text("Decline") }
+                            OutlinedButton({
+                                controller.approveRemote(
+                                    peer.identity.id,
+                                    RemoteFeature.Control,
+                                    false,
+                                )
+                            }) { Text("Decline") }
                         }
-                        Text("Always allow skips future PC control approvals for this paired phone. Turn it off in Settings.")
+                        Text(
+                            "Always allow skips future PC control approvals for this paired phone. Turn it off in Settings.",
+                        )
                     }
+
                     RemotePhase.Active -> {
                         Text("Remote control active")
-                        Button({ controller.stopRemote(peer.identity.id, RemoteFeature.Control) }) { Text("Stop control") }
+                        Button({
+                            controller.stopRemote(
+                                peer.identity.id,
+                                RemoteFeature.Control,
+                            )
+                        }) { Text("Stop control") }
                     }
-                    else -> Text("Request control from the phone’s Control tab. Windows will ask you to allow it here.")
+
+                    else -> {
+                        Text("Request control from the phone’s Control tab. Windows will ask you to allow it here.")
+                    }
                 }
             }
         }

@@ -19,8 +19,11 @@ fun PairingQrView(payload: String) {
         val module = floor(size.minDimension / code.size)
         val origin = (size.minDimension - module * code.size) / 2
         code.darkModules.forEachIndexed { index, dark ->
-            if (dark) drawRect(Color.Black,
-                Offset(origin + index % code.size * module, origin + index / code.size * module), Size(module, module))
+            if (dark) drawRect(
+                Color.Black,
+                Offset(origin + index % code.size * module, origin + index / code.size * module),
+                Size(module, module)
+            )
         }
     }
 }

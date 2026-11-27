@@ -21,6 +21,10 @@ internal const val FILE_PROTOCOL = "PHONE_CONNECT_2"
 internal const val CLIPBOARD_PROTOCOL = "PHONE_CONNECT_3"
 internal const val CONTROL_PROTOCOL = "PHONE_CONNECT_4"
 internal const val WEBCAM_PROTOCOL = "PHONE_CONNECT_5"
+internal const val GAMEPAD_PROTOCOL = "PHONE_CONNECT_6"
+internal const val GAMEPAD_GUIDE_PROTOCOL = "PHONE_CONNECT_7"
+internal const val GAMEPAD_UDP_PROTOCOL = "PHONE_CONNECT_8"
+internal val GAMEPAD_PROTOCOLS = setOf(GAMEPAD_PROTOCOL, GAMEPAD_GUIDE_PROTOCOL, GAMEPAD_UDP_PROTOCOL)
 internal const val PAIRING_REVOKED = "REVOKED"
 internal const val IO_TIMEOUT_MILLIS = 15_000
 internal const val NETWORK_BUFFER_SIZE = 1024 * 1024
@@ -31,7 +35,8 @@ internal fun DataOutputStream.writeDevice(device: DeviceIdentity) {
     writeUTF(device.platform.name)
 }
 
-internal fun DataInputStream.readDevice() = DeviceIdentity(readUTF(), readUTF(), DevicePlatform.valueOf(readUTF()))
+internal fun DataInputStream.readDevice() =
+    DeviceIdentity(readUTF(), readUTF(), DevicePlatform.valueOf(readUTF()))
 
 internal fun DataOutputStream.writeRevoked() {
     writeUTF(PAIRING_REVOKED)
@@ -42,6 +47,7 @@ internal fun DataOutputStream.writeBlock(bytes: ByteArray) {
     writeInt(bytes.size)
     write(bytes)
 }
+
 internal fun DataInputStream.readBlock(limit: Int): ByteArray {
     val size = readInt()
     require(size in 1..limit) { "Invalid protocol frame" }
@@ -51,28 +57,32 @@ internal fun DataInputStream.readBlock(limit: Int): ByteArray {
 internal fun proofData(
     mode: String, device: DeviceIdentity, token: String, challenge: ByteArray,
     protocol: String = PROTOCOL,
-): ByteArray =
-    ByteArrayOutputStream().apply {
-        DataOutputStream(this).use {
-            it.writeUTF(protocol)
-            it.writeUTF(mode)
-            it.writeDevice(device)
-            it.writeUTF(token)
-            it.writeBlock(challenge)
-        }
-    }.toByteArray()
-
-internal fun sign(keys: KeyPair, bytes: ByteArray): ByteArray = Signature.getInstance("SHA256withRSA").run {
-    initSign(keys.private)
-    update(bytes)
-    sign()
-}
-
-internal fun pinnedContext(expectedFingerprint: String): SSLContext = tlsClientContext { certificate ->
-    if (!MessageDigest.isEqual(fingerprint(certificate.encoded).toByteArray(), expectedFingerprint.toByteArray())) {
-        throw CertificateException("PC identity changed. Revoke and pair again.")
+): ByteArray = ByteArrayOutputStream().apply {
+    DataOutputStream(this).use {
+        it.writeUTF(protocol)
+        it.writeUTF(mode)
+        it.writeDevice(device)
+        it.writeUTF(token)
+        it.writeBlock(challenge)
     }
-}
+}.toByteArray()
+
+internal fun sign(keys: KeyPair, bytes: ByteArray): ByteArray =
+    Signature.getInstance("SHA256withRSA").run {
+        initSign(keys.private)
+        update(bytes)
+        sign()
+    }
+
+internal fun pinnedContext(expectedFingerprint: String): SSLContext =
+    tlsClientContext { certificate ->
+        if (!MessageDigest.isEqual(
+                fingerprint(certificate.encoded).toByteArray(), expectedFingerprint.toByteArray()
+            )
+        ) {
+            throw CertificateException("PC identity changed. Revoke and pair again.")
+        }
+    }
 
 internal fun tlsClientContext(checkCertificate: (X509Certificate) -> Unit): SSLContext {
     val context = SSLContext.getInstance("TLSv1.2")
@@ -81,8 +91,10 @@ internal fun tlsClientContext(checkCertificate: (X509Certificate) -> Unit): SSLC
         override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) {
             throw CertificateException("Client certificates are not used")
         }
+
         override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {
-            val certificate = chain?.firstOrNull() ?: throw CertificateException("Missing PC certificate")
+            val certificate =
+                chain?.firstOrNull() ?: throw CertificateException("Missing PC certificate")
             certificate.checkValidity()
             checkCertificate(certificate)
         }

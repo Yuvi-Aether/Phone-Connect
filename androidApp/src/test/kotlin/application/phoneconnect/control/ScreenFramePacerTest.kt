@@ -18,18 +18,21 @@ class ScreenFramePacerTest {
         return count
     }
 
-    @Test fun fastDevicesReachTheCeilingWithoutRequiringA60HzDisplay() {
+    @Test
+    fun fastDevicesReachTheCeilingWithoutRequiringA60HzDisplay() {
         assertTrue(captures(60, 5_000_000) in 59..60)
         assertTrue(captures(90, 5_000_000) in 59..60)
         assertTrue(captures(120, 5_000_000) in 59..60)
         assertTrue(captures(30, 5_000_000) in 29..30)
     }
 
-    @Test fun expensiveEncodingAutomaticallyReducesFrameRate() {
+    @Test
+    fun expensiveEncodingAutomaticallyReducesFrameRate() {
         assertTrue(captures(120, 40_000_000) in 19..21)
     }
 
-    @Test fun frameRateRecoversWhenThePhoneHasMoreProcessingHeadroom() {
+    @Test
+    fun frameRateRecoversWhenThePhoneHasMoreProcessingHeadroom() {
         val pacing = ScreenFramePacer()
         var time = 0L
         repeat(8) {
@@ -48,7 +51,8 @@ class ScreenFramePacerTest {
         assertTrue(recoveredFrames in 59..60)
     }
 
-    @Test fun resumingAfterIdleDoesNotBurstThroughMissedFrames() {
+    @Test
+    fun resumingAfterIdleDoesNotBurstThroughMissedFrames() {
         val pacing = ScreenFramePacer()
         pacing.encoded(0, 5_000_000)
         assertTrue(pacing.shouldCapture(1_000_000_000))

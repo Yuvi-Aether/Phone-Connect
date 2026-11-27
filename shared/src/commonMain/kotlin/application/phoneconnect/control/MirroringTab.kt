@@ -19,14 +19,34 @@ import application.phoneconnect.pairing.PairingState
 import application.phoneconnect.pairing.PhoneConnectController
 
 @Composable
-fun MirroringTab(state: PairingState, controller: PhoneConnectController, onStartScreen: (String) -> Unit) {
+fun MirroringTab(
+    state: PairingState,
+    controller: PhoneConnectController,
+    onStartScreen: (String) -> Unit,
+) {
     val phone = state.device.platform == DevicePlatform.Android
-    val connected = state.connections.filter { it.status == ConnectionStatus.Connected }.map { it.deviceId }.toSet()
+    val connected =
+        state.connections
+            .filter { it.status == ConnectionStatus.Connected }
+            .map { it.deviceId }
+            .toSet()
     val peers = state.trustedDevices.filter { it.identity.id in connected }
-    Text("Screen mirroring", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
-    Text("Frame rate: Automatic · Up to 60 fps", style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onBackground)
-    if (peers.isEmpty()) Text("Connect a trusted device from Devices to start.", color = MaterialTheme.colorScheme.onBackground)
+    Text(
+        "Screen mirroring",
+        style = MaterialTheme.typography.headlineSmall,
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+    Text(
+        "Frame rate: Automatic · Up to 60 fps",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+    if (peers.isEmpty()) {
+        Text(
+            "Connect a trusted device from Devices to start.",
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+    }
     peers.forEach { peer ->
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -35,26 +55,57 @@ fun MirroringTab(state: PairingState, controller: PhoneConnectController, onStar
                     Text("Update both apps and reconnect to use screen mirroring.")
                     return@Column
                 }
-                val screen = state.remoteSessions.find { it.peerId == peer.identity.id && it.feature == RemoteFeature.Screen }
+                val screen =
+                    state.remoteSessions.find { it.peerId == peer.identity.id && it.feature == RemoteFeature.Screen }
                 when (screen?.phase) {
                     RemotePhase.AwaitingConsent -> {
                         Text("${peer.identity.name} wants to view your phone screen. Android will ask what to share.")
                         Button({ onStartScreen(peer.identity.id) }) { Text("Choose screen to share") }
-                        OutlinedButton({ controller.approveRemote(peer.identity.id, RemoteFeature.Screen, false) }) { Text("Decline") }
+                        OutlinedButton({
+                            controller.approveRemote(
+                                peer.identity.id,
+                                RemoteFeature.Screen,
+                                false,
+                            )
+                        }) { Text("Decline") }
                     }
-                    RemotePhase.Requesting -> Text("Waiting for the phone to allow sharing in the Screen tab.")
+
+                    RemotePhase.Requesting -> {
+                        Text("Waiting for the phone to allow sharing in the Screen tab.")
+                    }
+
                     RemotePhase.Active -> {
                         Text(if (phone) "Screen sharing active" else "Viewing phone screen")
-                        Button({ controller.stopRemote(peer.identity.id, RemoteFeature.Screen) }) { Text("Stop mirroring") }
-                        if (!phone) Text("Phone screen playback is open in a separate window. Close that window to stop sharing.")
+                        Button({
+                            controller.stopRemote(
+                                peer.identity.id,
+                                RemoteFeature.Screen,
+                            )
+                        }) { Text("Stop mirroring") }
+                        if (!phone) {
+                            Text(
+                                "Phone screen playback is open in a separate window. Close that window to stop sharing.",
+                            )
+                        }
                     }
-                    null -> Button({
-                        if (phone) onStartScreen(peer.identity.id)
-                        else controller.requestRemote(peer.identity.id, RemoteFeature.Screen)
-                    }) { Text(if (phone) "Share phone screen" else "Request phone screen") }
+
+                    null -> {
+                        Button({
+                            if (phone) {
+                                onStartScreen(peer.identity.id)
+                            } else {
+                                controller.requestRemote(peer.identity.id, RemoteFeature.Screen)
+                            }
+                        }) { Text(if (phone) "Share phone screen" else "Request phone screen") }
+                    }
                 }
                 if (screen?.phase == RemotePhase.Requesting) {
-                    TextButton({ controller.stopRemote(peer.identity.id, RemoteFeature.Screen) }) { Text("Cancel request") }
+                    TextButton({
+                        controller.stopRemote(
+                            peer.identity.id,
+                            RemoteFeature.Screen,
+                        )
+                    }) { Text("Cancel request") }
                 }
             }
         }

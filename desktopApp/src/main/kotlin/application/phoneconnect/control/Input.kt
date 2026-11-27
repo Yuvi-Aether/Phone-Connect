@@ -14,8 +14,26 @@ internal class Input : PcInput {
     private var dragging = false
     private val heldMouseButtons = mutableSetOf<Int>()
     private val heldKeys = mutableSetOf<Triple<Int, Int, Int>>()
-    private val keys = intArrayOf(0x0D, 0x08, 0x09, 0x1B, 0x2E, 0x25, 0x27, 0x26, 0x28,
-        0x24, 0x23, 0x21, 0x22, 0x41, 0x43, 0x56, 0x58, 0x5A)
+    private val keys = intArrayOf(
+        0x0D,
+        0x08,
+        0x09,
+        0x1B,
+        0x2E,
+        0x25,
+        0x27,
+        0x26,
+        0x28,
+        0x24,
+        0x23,
+        0x21,
+        0x22,
+        0x41,
+        0x43,
+        0x56,
+        0x58,
+        0x5A
+    )
 
     @Synchronized
     override fun apply(input: RemoteInput) {
@@ -26,19 +44,23 @@ internal class Input : PcInput {
                 motion.add(input.x, input.y, System.nanoTime())
                 startMotion()
             }
+
             InputKind.Scroll -> {
                 if (input.y != 0) mouse(0x0800, data = input.y * 120)
                 if (input.x != 0) mouse(0x1000, data = input.x * 120)
             }
+
             InputKind.Click -> {
                 val down = intArrayOf(0x0002, 0x0020, 0x0008)[input.x]
                 mouse(down)
                 mouse(down shl 1)
             }
+
             InputKind.DragStart -> if (!dragging) {
                 mouse(0x0002)
                 dragging = true
             }
+
             InputKind.DragEnd -> release()
             InputKind.Text, InputKind.TextEdit -> {
                 if (input.kind == InputKind.TextEdit) repeat(input.x) {
@@ -55,8 +77,11 @@ internal class Input : PcInput {
                     }
                 }
             }
+
             InputKind.Key -> {
-                val modifiers = listOf(0x11 to 1, 0x12 to 2, 0x10 to 4).filter { input.y and it.second != 0 }.map { it.first }
+                val modifiers =
+                    listOf(0x11 to 1, 0x12 to 2, 0x10 to 4).filter { input.y and it.second != 0 }
+                        .map { it.first }
                 try {
                     modifiers.forEach { key(it) }
                     val code = keys[input.x]
@@ -143,7 +168,8 @@ internal class Input : PcInput {
         motionThread = null
         motion.clear()
         motionFailure = null
-        heldKeys.toList().forEach { (code, scan, flags) -> runCatching { key(code, scan, flags or 0x0002) } }
+        heldKeys.toList()
+            .forEach { (code, scan, flags) -> runCatching { key(code, scan, flags or 0x0002) } }
         dragging = false
         heldMouseButtons.toList().forEach { runCatching { mouse(it) } }
     }

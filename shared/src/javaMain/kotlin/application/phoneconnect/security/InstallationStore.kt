@@ -19,13 +19,17 @@ import java.util.UUID
 import kotlin.io.encoding.Base64
 
 internal fun ByteArray.hex(): String = joinToString("") { "%02x".format(it.toInt() and 255) }
-internal fun fingerprint(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
+internal fun fingerprint(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).hex()
+
 internal fun randomToken(): String = ByteArray(32).also(SecureRandom()::nextBytes).hex()
-internal fun publicKey(encoded: String) = KeyFactory.getInstance("RSA")
-    .generatePublic(X509EncodedKeySpec(Base64.Default.decode(encoded)))
+internal fun publicKey(encoded: String) =
+    KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(Base64.Default.decode(encoded)))
 
 /** Stored in Android's private files directory or an owner-only desktop directory. */
-class InstallationStore(val directory: File, private val platform: DevicePlatform, defaultName: String) {
+class InstallationStore(
+    val directory: File, private val platform: DevicePlatform, defaultName: String
+) {
     private val identityProperties: Properties
     private val preferences: Properties
     val keys: KeyPair
@@ -35,16 +39,26 @@ class InstallationStore(val directory: File, private val platform: DevicePlatfor
         require(directory.isDirectory || directory.mkdirs()) { "Cannot create local device storage" }
         identityProperties = read("identity.properties")
         if (identityProperties.isEmpty) {
-            val generated = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+            val generated =
+                KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
             identityProperties.setProperty("id", UUID.randomUUID().toString())
-            identityProperties.setProperty("public", Base64.Default.encode(generated.public.encoded))
-            identityProperties.setProperty("private", Base64.Default.encode(generated.private.encoded))
+            identityProperties.setProperty(
+                "public", Base64.Default.encode(generated.public.encoded)
+            )
+            identityProperties.setProperty(
+                "private", Base64.Default.encode(generated.private.encoded)
+            )
             write("identity.properties", identityProperties)
         }
         id = identityProperties.getProperty("id") ?: error("Device identity is damaged")
-        keys = KeyPair(publicKey(identityProperties.getProperty("public")),
-            KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(
-                Base64.Default.decode(identityProperties.getProperty("private")))))
+        keys = KeyPair(
+            publicKey(identityProperties.getProperty("public")),
+            KeyFactory.getInstance("RSA").generatePrivate(
+                PKCS8EncodedKeySpec(
+                    Base64.Default.decode(identityProperties.getProperty("private"))
+                )
+            )
+        )
         preferences = read("preferences.properties")
         if (!preferences.containsKey("name")) {
             preferences.setProperty("name", defaultName.take(64).ifBlank { platform.name })
@@ -64,7 +78,8 @@ class InstallationStore(val directory: File, private val platform: DevicePlatfor
     }
 
     @Synchronized
-    fun theme(): ThemePreference = ThemePreference.valueOf(preferences.getProperty("theme", "System"))
+    fun theme(): ThemePreference =
+        ThemePreference.valueOf(preferences.getProperty("theme", "System"))
 
     @Synchronized
     fun setTheme(theme: ThemePreference) {
@@ -73,7 +88,8 @@ class InstallationStore(val directory: File, private val platform: DevicePlatfor
     }
 
     @Synchronized
-    fun autoCopyClipboard(): Boolean = preferences.getProperty("autoCopyClipboard", "true").toBoolean()
+    fun autoCopyClipboard(): Boolean =
+        preferences.getProperty("autoCopyClipboard", "true").toBoolean()
 
     @Synchronized
     fun setAutoCopyClipboard(enabled: Boolean) {
@@ -82,7 +98,8 @@ class InstallationStore(val directory: File, private val platform: DevicePlatfor
     }
 
     @Synchronized
-    fun syncClipboardToPhone(): Boolean = preferences.getProperty("syncClipboardToPhone", "true").toBoolean()
+    fun syncClipboardToPhone(): Boolean =
+        preferences.getProperty("syncClipboardToPhone", "true").toBoolean()
 
     @Synchronized
     fun setSyncClipboardToPhone(enabled: Boolean) {
@@ -94,30 +111,41 @@ class InstallationStore(val directory: File, private val platform: DevicePlatfor
     fun trustedDevices(): List<TrustedDevice> {
         val data = read("trusted.properties")
         return data.getProperty("ids", "").split(',').filter(String::isNotEmpty).map { id ->
-            fun field(name: String): String = data.getProperty("$id.$name") ?: error("Trusted device data is damaged")
-            TrustedDevice(DeviceIdentity(id, field("name"), DevicePlatform.valueOf(field("platform"))),
-                field("key"), data.getProperty("$id.fingerprint"),
+            fun field(name: String): String =
+                data.getProperty("$id.$name") ?: error("Trusted device data is damaged")
+            TrustedDevice(
+                DeviceIdentity(id, field("name"), DevicePlatform.valueOf(field("platform"))),
+                field("key"),
+                data.getProperty("$id.fingerprint"),
                 data.getProperty("$id.host")?.let { Endpoint(it, field("port").toInt()) },
-                field("pairedAt").toLong(), data.getProperty("$id.alwaysAllowControl")?.toBooleanStrictOrNull() == true)
+                field("pairedAt").toLong(),
+                data.getProperty("$id.alwaysAllowControl")?.toBooleanStrictOrNull() == true,
+                data.getProperty("$id.alwaysAllowGamepad")?.toBooleanStrictOrNull() == true,
+            )
         }
     }
 
     @Synchronized
-    fun saveTrust(device: TrustedDevice) = writeTrust(trustedDevices().filterNot { it.identity.id == device.identity.id } + device)
+    fun saveTrust(device: TrustedDevice) =
+        writeTrust(trustedDevices().filterNot { it.identity.id == device.identity.id } + device)
 
     @Synchronized
-    fun removeTrust(deviceId: String) = writeTrust(trustedDevices().filterNot { it.identity.id == deviceId })
+    fun removeTrust(deviceId: String) =
+        writeTrust(trustedDevices().filterNot { it.identity.id == deviceId })
 
     private fun writeTrust(devices: List<TrustedDevice>) {
         val data = Properties()
         data.setProperty("ids", devices.joinToString(",") { it.identity.id })
         devices.forEach { device ->
-            fun field(name: String, value: String) { data.setProperty("${device.identity.id}.$name", value) }
+            fun field(name: String, value: String) {
+                data.setProperty("${device.identity.id}.$name", value)
+            }
             field("name", device.identity.name)
             field("platform", device.identity.platform.name)
             field("key", device.publicKey)
             field("pairedAt", device.pairedAtEpochMillis.toString())
             field("alwaysAllowControl", device.alwaysAllowControl.toString())
+            field("alwaysAllowGamepad", device.alwaysAllowGamepad.toString())
             device.certificateFingerprint?.let { field("fingerprint", it) }
             device.endpoint?.let {
                 field("host", it.host)

@@ -15,7 +15,9 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.decodeToImageBitmap
 
 @Composable
-internal fun screenFrame(frame: ByteArray?, decode: suspend (ByteArray) -> ImageBitmap? = ::decodeScreenFrame): ImageBitmap? {
+internal fun screenFrame(
+    frame: ByteArray?, decode: suspend (ByteArray) -> ImageBitmap? = ::decodeScreenFrame
+): ImageBitmap? {
     val latestFrame by rememberUpdatedState(frame)
     val bitmap by produceState<ImageBitmap?>(null) {
         // Finish each decode; retain only the newest waiting frame when decoding falls behind.
@@ -27,17 +29,20 @@ internal fun screenFrame(frame: ByteArray?, decode: suspend (ByteArray) -> Image
     return bitmap
 }
 
-internal suspend fun decodeScreenFrame(frame: ByteArray): ImageBitmap? = withContext(Dispatchers.IO) {
-    runCatching {
-        MemoryCacheImageInputStream(ByteArrayInputStream(frame)).use { source ->
-            val readers = ImageIO.getImageReaders(source)
-            check(readers.hasNext())
-            val reader = readers.next()
-            try {
-                reader.input = source
-                check(reader.getWidth(0) in 1..1920 && reader.getHeight(0) in 1..1920)
-            } finally { reader.dispose() }
-        }
-        frame.decodeToImageBitmap()
-    }.getOrNull()
-}
+internal suspend fun decodeScreenFrame(frame: ByteArray): ImageBitmap? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            MemoryCacheImageInputStream(ByteArrayInputStream(frame)).use { source ->
+                val readers = ImageIO.getImageReaders(source)
+                check(readers.hasNext())
+                val reader = readers.next()
+                try {
+                    reader.input = source
+                    check(reader.getWidth(0) in 1..1920 && reader.getHeight(0) in 1..1920)
+                } finally {
+                    reader.dispose()
+                }
+            }
+            frame.decodeToImageBitmap()
+        }.getOrNull()
+    }

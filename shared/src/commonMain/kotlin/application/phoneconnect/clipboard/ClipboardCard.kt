@@ -27,11 +27,16 @@ internal fun ClipboardHistory(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Clipboard history", style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground)
-                Text("${history.size} of $CLIPBOARD_HISTORY_LIMIT items · Newest first",
+                Text(
+                    "Clipboard history",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    "${history.size} of $CLIPBOARD_HISTORY_LIMIT items · Newest first",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onBackground)
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
             }
             TextButton(onClear) { Text("Clear all") }
         }
@@ -42,10 +47,17 @@ internal fun ClipboardHistory(
 }
 
 @Composable
-private fun ClipboardCard(clipboard: ReceivedClipboard, onCopy: () -> Unit, onRemove: () -> Unit) {
+private fun ClipboardCard(
+    clipboard: ReceivedClipboard,
+    onCopy: () -> Unit,
+    onRemove: () -> Unit,
+) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Clipboard from ${clipboard.sender.name}", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Clipboard from ${clipboard.sender.name}",
+                style = MaterialTheme.typography.titleMedium,
+            )
             Text(clipboard.text.take(1200), maxLines = 6, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onCopy) { Text("Copy") }

@@ -25,7 +25,8 @@ internal class Motion {
     }
 
     fun step(now: Long): Pair<Int, Int> {
-        val fraction = ((now - last).toDouble() / (deadline - last).coerceAtLeast(1)).coerceIn(0.0, 1.0)
+        val fraction =
+            ((now - last).toDouble() / (deadline - last).coerceAtLeast(1)).coerceIn(0.0, 1.0)
         val dx = (x * fraction).roundToInt()
         val dy = (y * fraction).roundToInt()
         x -= dx
@@ -34,16 +35,25 @@ internal class Motion {
         return dx to dy
     }
 
-    fun flush(): Pair<Int, Int> = (x.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt() to
-        y.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()).also { clear() }
+    fun flush(): Pair<Int, Int> = (x.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+        .toInt() to y.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+        .toInt()).also { clear() }
 
-    fun clear() { x = 0; y = 0 }
+    fun clear() {
+        x = 0; y = 0
+    }
 }
 
 internal class MotionTimer : AutoCloseable {
     private val api = Native.load("kernel32", TimerApi::class.java)
-    private val handle = checkNotNull(api.CreateWaitableTimerExW(null, null, 2, 0x00100002)
-        ?: api.CreateWaitableTimerExW(null, null, 0, 0x00100002)) { "Windows could not create the pointer timer" }
+    private val handle = checkNotNull(
+        api.CreateWaitableTimerExW(null, null, 2, 0x00100002) ?: api.CreateWaitableTimerExW(
+            null,
+            null,
+            0,
+            0x00100002
+        )
+    ) { "Windows could not create the pointer timer" }
 
     init {
         if (!api.SetWaitableTimer(handle, LongByReference(-80_000), 8, null, null, false)) {
@@ -52,12 +62,26 @@ internal class MotionTimer : AutoCloseable {
         }
     }
 
-    fun tick() { check(Kernel32.INSTANCE.WaitForSingleObject(handle, 1000) == 0) { "Pointer timer failed" } }
-    override fun close() { Kernel32.INSTANCE.CloseHandle(handle) }
+    fun tick() {
+        check(Kernel32.INSTANCE.WaitForSingleObject(handle, 1000) == 0) { "Pointer timer failed" }
+    }
+
+    override fun close() {
+        Kernel32.INSTANCE.CloseHandle(handle)
+    }
 
     private interface TimerApi : StdCallLibrary {
-        fun CreateWaitableTimerExW(attributes: Pointer?, name: WString?, flags: Int, access: Int): HANDLE?
-        fun SetWaitableTimer(handle: HANDLE, due: LongByReference, period: Int,
-            callback: Pointer?, argument: Pointer?, resume: Boolean): Boolean
+        fun CreateWaitableTimerExW(
+            attributes: Pointer?, name: WString?, flags: Int, access: Int
+        ): HANDLE?
+
+        fun SetWaitableTimer(
+            handle: HANDLE,
+            due: LongByReference,
+            period: Int,
+            callback: Pointer?,
+            argument: Pointer?,
+            resume: Boolean
+        ): Boolean
     }
 }

@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$projectRoot = Split-Path $PSScriptRoot -Parent
+$projectRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $cameraBuild = Join-Path $projectRoot 'build/camera'
 $revision = 'd1acde4617782f87a3929d7a7528fa3e524ec56b'
 $archiveHash = '62D6052C3A3812CB028827CDBE6767368DBCC14B31D68C043467635EB4D1951E'

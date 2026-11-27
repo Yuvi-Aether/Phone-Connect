@@ -31,14 +31,30 @@ class RemoteSessionTest {
         val socket = Socket()
         val flushed = Semaphore(0)
         val output = object : ByteArrayOutputStream() {
-            override fun flush() { flushed.release() }
+            override fun flush() {
+                flushed.release()
+            }
         }
         val states = ConcurrentHashMap<RemoteFeature, RemoteSessionState>()
         val messages = CopyOnWriteArrayList<String>()
         val frames = CopyOnWriteArrayList<ByteArray>()
-        val session = RemoteSession("test-peer", platform, socket, DataOutputStream(output), scope,
-            { feature, state -> if (state == null) states.remove(feature) else states[feature] = state },
-            { _, bytes -> frames.add(bytes) }, { false }, { true }, {}, {}, messages::add, webcamEnabled = true)
+        val session = RemoteSession(
+            "test-peer",
+            platform,
+            socket,
+            DataOutputStream(output),
+            scope,
+            { feature, state ->
+                if (state == null) states.remove(feature) else states[feature] = state
+            },
+            { _, bytes -> frames.add(bytes) },
+            { false },
+            { true },
+            {},
+            {},
+            messages::add,
+            webcamEnabled = true
+        )
 
         override fun close() {
             session.close()
@@ -54,8 +70,11 @@ class RemoteSessionTest {
                 fun start() {
                     if (feature == RemoteFeature.Screen) phone.session.startScreen() else phone.session.startWebcam()
                 }
+
                 fun send(value: Byte, id: String) {
-                    if (feature == RemoteFeature.Screen) phone.session.sendFrame(byteArrayOf(value), id)
+                    if (feature == RemoteFeature.Screen) phone.session.sendFrame(
+                        byteArrayOf(value), id
+                    )
                     else phone.session.sendWebcamFrame(byteArrayOf(value), id)
                 }
                 start()
@@ -91,14 +110,17 @@ class RemoteSessionTest {
         Peer(DevicePlatform.Windows).use { pc ->
             val id = UUID.randomUUID().toString()
             fun frame(session: String, declaredSize: Int = 1) {
-                val bytes = ByteArrayOutputStream().also { buffer -> DataOutputStream(buffer).apply {
-                    writeUTF(session); writeInt(declaredSize); writeByte(42)
-                } }.toByteArray()
+                val bytes = ByteArrayOutputStream().also { buffer ->
+                    DataOutputStream(buffer).apply {
+                        writeUTF(session); writeInt(declaredSize); writeByte(42)
+                    }
+                }.toByteArray()
                 pc.session.handle("WEBCAM_FRAME", DataInputStream(bytes.inputStream()))
             }
             frame(id)
             assertTrue(pc.frames.isEmpty(), "Frames before consent must be ignored")
-            val start = ByteArrayOutputStream().also { DataOutputStream(it).writeUTF(id) }.toByteArray()
+            val start =
+                ByteArrayOutputStream().also { DataOutputStream(it).writeUTF(id) }.toByteArray()
             pc.session.handle("WEBCAM_START", DataInputStream(start.inputStream()))
             frame(UUID.randomUUID().toString())
             assertTrue(pc.frames.isEmpty(), "Another session's frames must be ignored")
@@ -113,31 +135,46 @@ class RemoteSessionTest {
 
     @Test
     fun lifecycleCommandsStayOrderedWhenTheWriterIsBusy() {
-        listOf(DevicePlatform.Android to RemoteFeature.Control, DevicePlatform.Windows to RemoteFeature.Screen).forEach { (platform, feature) ->
+        listOf(
+            DevicePlatform.Android to RemoteFeature.Control,
+            DevicePlatform.Windows to RemoteFeature.Screen
+        ).forEach { (platform, feature) ->
             repeat(3) {
-                val other = if (platform == DevicePlatform.Android) DevicePlatform.Windows else DevicePlatform.Android
-                Peer(platform).use { sender -> Peer(other).use { receiver ->
-                    synchronized(sender.socket) {
-                        sender.session.request(feature)
-                        Thread.sleep(20)
-                        sender.session.stop(feature)
-                        sender.session.request(feature)
-                        sender.session.stop(feature)
-                        Thread.sleep(20)
-                    }
-                    assertTrue(sender.flushed.tryAcquire(4, 5, TimeUnit.SECONDS), "Lifecycle commands did not flush")
-                    val commands = mutableListOf<String>()
-                    DataInputStream(sender.output.toByteArray().inputStream()).use { input ->
-                        repeat(4) {
-                            val command = input.readUTF()
-                            commands.add(command)
-                            assertTrue(receiver.session.handle(command, input))
+                val other =
+                    if (platform == DevicePlatform.Android) DevicePlatform.Windows else DevicePlatform.Android
+                Peer(platform).use { sender ->
+                    Peer(other).use { receiver ->
+                        synchronized(sender.socket) {
+                            sender.session.request(feature)
+                            Thread.sleep(20)
+                            sender.session.stop(feature)
+                            sender.session.request(feature)
+                            sender.session.stop(feature)
+                            Thread.sleep(20)
                         }
-                        assertEquals(0, input.available())
+                        assertTrue(
+                            sender.flushed.tryAcquire(4, 5, TimeUnit.SECONDS),
+                            "Lifecycle commands did not flush"
+                        )
+                        val commands = mutableListOf<String>()
+                        DataInputStream(sender.output.toByteArray().inputStream()).use { input ->
+                            repeat(4) {
+                                val command = input.readUTF()
+                                commands.add(command)
+                                assertTrue(receiver.session.handle(command, input))
+                            }
+                            assertEquals(0, input.available())
+                        }
+                        assertEquals(
+                            listOf(
+                                "REMOTE_REQUEST", "REMOTE_STOP", "REMOTE_REQUEST", "REMOTE_STOP"
+                            ), commands
+                        )
+                        assertTrue(
+                            receiver.states.isEmpty(), "A cancelled request left a stale prompt"
+                        )
                     }
-                    assertEquals(listOf("REMOTE_REQUEST", "REMOTE_STOP", "REMOTE_REQUEST", "REMOTE_STOP"), commands)
-                    assertTrue(receiver.states.isEmpty(), "A cancelled request left a stale prompt")
-                } }
+                }
             }
         }
     }
@@ -150,7 +187,9 @@ class RemoteSessionTest {
                 Thread.sleep(20)
                 peer.session.close()
             }
-            withTimeout(5000) { peer.scope.coroutineContext.job.children.toList().forEach { it.join() } }
+            withTimeout(5000) {
+                peer.scope.coroutineContext.job.children.toList().forEach { it.join() }
+            }
             assertEquals(0, peer.output.size())
             assertTrue(peer.states.isEmpty())
         }

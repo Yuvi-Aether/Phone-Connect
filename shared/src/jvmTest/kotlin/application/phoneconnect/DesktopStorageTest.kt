@@ -17,7 +17,8 @@ class DesktopStorageTest {
             val owner = Files.getOwner(directory.toPath())
             System.setProperty("user.name", "not-the-current-windows-account")
             protectDesktopDirectory(directory)
-            val acl = Files.getFileAttributeView(directory.toPath(), AclFileAttributeView::class.java).acl
+            val acl =
+                Files.getFileAttributeView(directory.toPath(), AclFileAttributeView::class.java).acl
             assertEquals(owner, acl.single().principal())
             val file = java.io.File(directory, "state.txt")
             file.writeText("Owner can save device state")
