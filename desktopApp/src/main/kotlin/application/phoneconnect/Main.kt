@@ -16,7 +16,8 @@ import application.phoneconnect.clipboard.setClipboardText
 import application.phoneconnect.connection.createController
 import application.phoneconnect.control.Input
 import application.phoneconnect.control.ScreenViewer
-import application.phoneconnect.files.chooseFileToSend
+import application.phoneconnect.files.chooseFilesToSend
+import application.phoneconnect.files.SelectedFile
 import application.phoneconnect.gamepad.GamepadDriverSetup
 import application.phoneconnect.gamepad.WindowsGamepad
 import application.phoneconnect.navigation.App
@@ -84,14 +85,11 @@ fun main() =
                                             ?.identity
                                             ?.name
                                     val title =
-                                        recipient?.let { "Send file to $it" } ?: "Choose a file to send"
-                                    chooseFileToSend(window, title)?.let { file ->
-                                        controller.sendFile(
-                                            peer,
-                                            file.name,
-                                            file.length(),
-                                        ) { file.inputStream() }
+                                        recipient?.let { "Send files to $it" } ?: "Choose files to send"
+                                    val files = chooseFilesToSend(window, title).map { file ->
+                                        SelectedFile(file.name, file.length()) { file.inputStream() }
                                     }
+                                    controller.sendFiles(peer, files)?.join()
                                 } catch (error: CancellationException) {
                                     throw error
                                 } catch (_: Throwable) {

@@ -36,41 +36,37 @@ class GamepadTest {
     }
 
     @Test
-    fun racingSteeringAndProfileTuningUseTheSameState() {
-        val racing = GamepadProfile(GamepadLayout.Racing, sensitivity = 2f, deadZone = 0.20f, curve = 2f)
-        val centered = GamepadState().withInput(GamepadControl.LeftStick, GamepadStick(0.10f, 1f), racing)
-        val turn = centered.withInput(GamepadControl.LeftStick, GamepadStick(0.60f, 1f), racing)
+    fun profileTuningAppliesDeadZoneSensitivityAndCurve() {
+        val profile = xbox.copy(sensitivity = 2f, deadZone = 0.20f, curve = 2f)
+        val centered = GamepadState().withInput(GamepadControl.LeftStick, GamepadStick(x = 0.10f), profile)
+        val turn = centered.withInput(GamepadControl.LeftStick, GamepadStick(x = 0.60f), profile)
         assertEquals(GamepadStick(), centered.left)
         assertEquals(0.50f, turn.left.x, absoluteTolerance = 0.001f)
         assertEquals(0f, turn.left.y)
-        assertEquals(GamepadStick(), turn.withInput(GamepadControl.LeftStick, null, racing).left)
+        assertEquals(GamepadStick(), turn.withInput(GamepadControl.LeftStick, null, profile).left)
     }
 
     @Test
-    fun motionAndReboundRacingControlsWorkTogether() {
-        val racing =
-            GamepadProfile(GamepadLayout.Racing, deadZone = 0f, motionMode = GamepadMotionMode.Steering)
-                .bind(GamepadControl.B, GamepadControl.X)
-                .bind(GamepadControl.LeftStick, GamepadControl.RightStick)
-        val input = GamepadInput(racing)
+    fun motionAndTouchControlsWorkTogether() {
+        val profile = xbox.copy(deadZone = 0f, motionMode = GamepadMotionMode.Steering)
+        val input = GamepadInput(profile)
         input.motion(GamepadMotionAngles(22.5f))
         input.touch(GamepadControl.LeftTrigger, GamepadStick(y = 0.5f))
         input.touch(GamepadControl.RightTrigger, GamepadStick(y = -0.5f))
         val shifting = input.touch(GamepadControl.B, GamepadStick())
-        assertEquals(GamepadStick(x = 0.5f), shifting.right)
+        assertEquals(GamepadStick(x = 0.5f), shifting.left)
         assertEquals(0.25f, shifting.leftTrigger)
         assertEquals(0.75f, shifting.rightTrigger)
-        assertTrue(shifting.pressed(GamepadControl.X))
-        assertEquals(GamepadControl.B, racing.outputFor(GamepadControl.X))
+        assertTrue(shifting.pressed(GamepadControl.B))
 
-        val touch = input.touch(GamepadControl.LeftStick, GamepadStick(-1f, 0.5f))
-        assertEquals(GamepadStick(x = -1f), touch.right)
+        val touch = input.touch(GamepadControl.LeftStick, GamepadStick(x = -1f))
+        assertEquals(GamepadStick(x = -1f), touch.left)
         assertEquals(touch, input.motion(GamepadMotionAngles(45f)))
         val released = input.touch(GamepadControl.LeftStick, null)
-        assertEquals(GamepadStick(x = 1f), released.right)
+        assertEquals(GamepadStick(x = 1f), released.left)
         val noMotion = input.motion(null)
-        assertEquals(GamepadStick(), noMotion.right)
-        assertTrue(noMotion.pressed(GamepadControl.X))
+        assertEquals(GamepadStick(), noMotion.left)
+        assertTrue(noMotion.pressed(GamepadControl.B))
         assertEquals(0.75f, noMotion.rightTrigger)
     }
 
@@ -92,19 +88,6 @@ class GamepadTest {
         assertEquals(GamepadStick(-1f, 0f), input.motion(GamepadMotionAngles(-90f)).right)
         assertEquals(GamepadStick(), input.motion(GamepadMotionAngles(Float.NaN)).right)
         assertEquals(GamepadStick(), GamepadInput(xbox).motion(GamepadMotionAngles(30f)).right)
-    }
-
-    @Test
-    fun racingPedalsCanSwapWithoutSharingATrigger() {
-        val racing = GamepadProfile(GamepadLayout.Racing).bind(GamepadControl.RightTrigger, GamepadControl.LeftTrigger)
-        val input = GamepadInput(racing)
-        input.touch(GamepadControl.LeftTrigger, GamepadStick(y = -1f))
-        val bothPedals = input.touch(GamepadControl.RightTrigger, GamepadStick(y = 0f))
-        assertEquals(0.5f, bothPedals.leftTrigger)
-        assertEquals(1f, bothPedals.rightTrigger)
-        val released = input.touch(GamepadControl.RightTrigger, null)
-        assertEquals(0f, released.leftTrigger)
-        assertEquals(1f, released.rightTrigger)
     }
 
     @Test
@@ -155,7 +138,7 @@ class GamepadTest {
 
     @Test
     fun homeSendsGuideAndReleasesWithoutAffectingOtherInputs() {
-        for (layout in listOf(GamepadLayout.Xbox, GamepadLayout.PlayStation, GamepadLayout.Racing)) {
+        for (layout in listOf(GamepadLayout.Xbox, GamepadLayout.PlayStation)) {
             val profile = GamepadProfile(layout)
             assertTrue(profile.placement(GamepadControl.Guide).visible)
             val input = GamepadInput(profile)
@@ -184,29 +167,23 @@ class GamepadTest {
 
     @Test
     fun restoreLayoutClearsPlacementsAndKeepsTheProfilesOtherSettings() {
-        val racing =
-            GamepadProfile(GamepadLayout.Racing, sensitivity = 1.25f, motionMode = GamepadMotionMode.Aiming)
-                .bind(GamepadControl.LeftTrigger, GamepadControl.RightTrigger)
-        val wheel = racing.placement(GamepadControl.LeftStick)
+        val custom = GamepadProfile(GamepadLayout.Custom, sensitivity = 1.25f, motionMode = GamepadMotionMode.Aiming)
+        val stick = custom.placement(GamepadControl.LeftStick)
         val edited =
-            racing.updatePlacement(
+            custom.updatePlacement(
                 GamepadControl.LeftStick,
-                wheel.copy(x = 0.9f, size = 0.3f, visible = false),
+                stick.copy(x = 0.9f, size = 0.3f, visible = false),
             )
         val restored = edited.restoreLayout()
-        assertEquals(racing, restored)
-        assertEquals(
-            GamepadPlacement(0.51765454f, 0.6198349f, 0.41957855f, aspectRatio = 1f),
-            restored.placement(GamepadControl.LeftStick),
-        )
-        assertFalse(restored.placement(GamepadControl.Dpad).visible)
+        assertEquals(custom, restored)
+        assertEquals(stick, restored.placement(GamepadControl.LeftStick))
+        assertTrue(restored.placement(GamepadControl.Dpad).visible)
         assertFalse(edited.placement(GamepadControl.LeftStick).visible)
     }
 
     @Test
     fun referenceControlsHaveProfileSpecificSizesAndRemainEditable() {
         val playStation = GamepadProfile(GamepadLayout.PlayStation)
-        val racing = GamepadProfile(GamepadLayout.Racing)
         for ((stick, click) in listOf(
             GamepadControl.LeftStick to GamepadControl.LeftClick,
             GamepadControl.RightStick to GamepadControl.RightClick,
@@ -222,18 +199,6 @@ class GamepadTest {
         }
         assertEquals(88f / 23f, xbox.placement(GamepadControl.LeftTrigger).aspectRatio)
         assertEquals(82f / 19f, playStation.placement(GamepadControl.LeftTrigger).aspectRatio)
-        assertEquals(51f / 107f, racing.placement(GamepadControl.RightTrigger).aspectRatio)
-        val wheel = racing.placement(GamepadControl.LeftStick)
-        val horn = racing.placement(GamepadControl.LeftClick)
-        val gear = racing.placement(GamepadControl.B)
-        assertEquals(wheel.x, horn.x, absoluteTolerance = 0.01f)
-        assertEquals(wheel.y, horn.y, absoluteTolerance = 0.01f)
-        assertTrue(gear.y + gear.size / 2 < wheel.y - wheel.size / 2)
-        val look = racing.placement(GamepadControl.RightStick)
-        assertFalse(look.visible)
-        val edited = racing.updatePlacement(GamepadControl.RightStick, look.copy(visible = true, x = 0.50f))
-        assertTrue(edited.placement(GamepadControl.RightStick).visible)
-        assertEquals(GamepadControl.RightStick, edited.outputFor(GamepadControl.RightStick))
         assertEquals(0.15f, GamepadProfile(GamepadLayout.Custom).placement(GamepadControl.LeftStick).x)
     }
 
@@ -246,17 +211,9 @@ class GamepadTest {
         assertTrue(direction.y + direction.size / 2 < left.y - left.size / 2)
         assertEquals(left.y, right.y)
         val wide = 2312f / 1080f
-        for (layout in listOf(GamepadLayout.Xbox, GamepadLayout.PlayStation, GamepadLayout.Racing)) {
+        for (layout in listOf(GamepadLayout.Xbox, GamepadLayout.PlayStation)) {
             val controls = GamepadProfile(layout)
-            val leftControl =
-                if (layout ==
-                    GamepadLayout.Racing
-                ) {
-                    GamepadControl.LeftTrigger
-                } else {
-                    GamepadControl.LeftStick
-                }
-            val leftSideX = controls.placement(leftControl).x
+            val leftSideX = controls.placement(GamepadControl.LeftStick).x
             val rightTrigger = controls.placement(GamepadControl.RightTrigger).x
             assertEquals(leftSideX, layout.screenX(leftSideX, 16f / 9f), absoluteTolerance = 0.0001f)
             assertTrue(layout.screenX(leftSideX, wide) < leftSideX)
@@ -289,11 +246,6 @@ class GamepadTest {
                     assertTrue(exclusions.none(fitted::overlaps), "$layout $control $fitted intersects an exclusion")
                     val others = positions - control
                     for ((other, bounds) in others) {
-                        if (layout == GamepadLayout.Racing &&
-                            setOf(control, other) == setOf(GamepadControl.LeftStick, GamepadControl.LeftClick)
-                        ) {
-                            continue
-                        }
                         assertFalse(fitted.overlaps(bounds), "$layout $control overlaps $other on $board")
                     }
                 }
@@ -314,7 +266,7 @@ class GamepadTest {
     fun savedShouldersAndPedalsKeepAGapWithoutChangingTheirSavedPositions() {
         val board = Size(2408f / 2.75f, 1080f / 2.75f)
         val available = Rect(42f, 4f, board.width - 4f, board.height - 4f)
-        for (layout in listOf(GamepadLayout.Xbox, GamepadLayout.PlayStation, GamepadLayout.Racing)) {
+        for (layout in listOf(GamepadLayout.Xbox, GamepadLayout.PlayStation)) {
             val profile = GamepadProfile(layout)
             val trigger = profile.placement(GamepadControl.LeftTrigger)
             val bumper = profile.placement(GamepadControl.LeftBumper)

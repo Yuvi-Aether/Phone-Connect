@@ -81,11 +81,9 @@ data class GamepadState(
         profile: GamepadProfile,
     ): GamepadState {
         val sample = touch ?: GamepadStick()
-        return when (val output = profile.outputFor(control)) {
+        return when (control) {
             GamepadControl.LeftStick, GamepadControl.RightStick -> {
-                val wheel = profile.layout == GamepadLayout.Racing && control == GamepadControl.LeftStick
-                val stick = if (wheel) sample.copy(y = 0f) else sample
-                withStick(output, stick.adjusted(profile))
+                withStick(control, sample.adjusted(profile))
             }
 
             GamepadControl.Dpad -> {
@@ -106,9 +104,9 @@ data class GamepadState(
                         if (touch ==
                             null
                         ) {
-                            buttons and output.buttonBit.inv()
+                            buttons and control.buttonBit.inv()
                         } else {
-                            buttons or output.buttonBit
+                            buttons or control.buttonBit
                         },
                 )
             }

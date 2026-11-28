@@ -99,9 +99,6 @@ internal fun ProfileEditor(
                         Text("Restore layout")
                     }
                     ControlMenu(profile.layout, selected, onSelect)
-                    if (profile.layout == GamepadLayout.Racing && selected.outputChoices().size > 1) {
-                        RacingOutputMenu(selected, profile.outputFor(selected)) { onEdit(profile.bind(selected, it)) }
-                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -139,29 +136,6 @@ internal fun ProfileEditor(
                     Spacer(Modifier.weight(1f))
                     Button(save) { Text("Save profile") }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RacingOutputMenu(
-    control: GamepadControl,
-    output: GamepadControl,
-    select: (GamepadControl) -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton({ open = true }) { Text("Xbox output · ${output.label}") }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            control.outputChoices().forEach { choice ->
-                DropdownMenuItem(
-                    text = { Text(choice.label) },
-                    onClick = {
-                        open = false
-                        select(choice)
-                    },
-                )
             }
         }
     }

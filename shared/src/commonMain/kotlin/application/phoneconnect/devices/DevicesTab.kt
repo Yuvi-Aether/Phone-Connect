@@ -154,7 +154,6 @@ private fun TrustedDeviceCard(
             }
             if (settings) {
                 if (state.device.platform == DevicePlatform.Windows) PcControlPermission(trusted, controller)
-                TextButton({ controller.revoke(trusted.identity.id) }) { Text("Revoke pairing") }
             } else if (connection?.status == ConnectionStatus.Connected) {
                 ConnectedDeviceActions(state, controller, trusted, onSendFile, onSendClipboard)
             } else if (state.device.platform == DevicePlatform.Android) {
@@ -171,6 +170,7 @@ private fun TrustedDeviceCard(
                     "Reconnect from the phone. If this PC is missing from the phone’s trusted devices, create a new pairing code.",
                 )
             }
+            TextButton({ controller.revoke(trusted.identity.id) }) { Text("Revoke pairing") }
         }
     }
 }
@@ -188,7 +188,7 @@ private fun ConnectedDeviceActions(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Button({ onSendFile(trusted.identity.id) }) { Text("Send file") }
+        Button({ onSendFile(trusted.identity.id) }) { Text("Send files") }
         OutlinedButton(
             { onSendClipboard(trusted.identity.id) },
             enabled =

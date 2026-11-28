@@ -12,7 +12,6 @@ internal val GamepadLayout.referenceAspect: Float
     get() = when (this) {
         GamepadLayout.Xbox -> 360f / 184f
         GamepadLayout.PlayStation -> PLAYSTATION_REFERENCE_ASPECT
-        GamepadLayout.Racing -> 340f / 175f
         GamepadLayout.Custom -> 2f
     }
 
@@ -62,19 +61,8 @@ internal fun GamepadProfile.visibleBounds(board: Size, available: Rect, exclusio
         if (placement.visible) control to layout.controlBounds(board, placement, control) else null
     }.sortedWith(compareBy({ (control, _) -> control == GamepadControl.Guide }, { (_, bounds) -> bounds.top }))
     for ((control, preferred) in controls) {
-        val wheel = positions[GamepadControl.LeftStick]
-        val horn = layout == GamepadLayout.Racing && control == GamepadControl.LeftClick
-        val wheelPlacement = placement(GamepadControl.LeftStick)
-        val hornPlacement = placement(GamepadControl.LeftClick)
-        val bounds = if (horn && wheel != null && wheelPlacement.x == hornPlacement.x && wheelPlacement.y == hornPlacement.y) {
-            preferred.translate(wheel.center - preferred.center)
-        } else {
-            preferred
-        }
-        val occupied = positions.mapNotNull { (placed, region) ->
-            if (horn && placed == GamepadControl.LeftStick) null else region.inflate(CONTROL_GAP)
-        }
-        positions[control] = bounds.fitControl(available, exclusions + occupied)
+        val occupied = positions.values.map { it.inflate(CONTROL_GAP) }
+        positions[control] = preferred.fitControl(available, exclusions + occupied)
     }
     return positions
 }
@@ -170,20 +158,4 @@ internal val referencePlacements =
                     GamepadControl.Guide to circle(180, 104, 12),
                 )
             },
-        GamepadLayout.Racing to
-            mapOf(
-                GamepadControl.LeftStick to GamepadPlacement(0.51765454f, 0.6198349f, 0.41957855f, aspectRatio = 1f),
-                GamepadControl.LeftClick to GamepadPlacement(0.5184743f, 0.62331814f, 0.12800828f, aspectRatio = 1f),
-                GamepadControl.X to GamepadPlacement(0.11678868f, 0.14567128f, 0.13142857f, aspectRatio = 49f / 23f),
-                GamepadControl.B to GamepadPlacement(0.9947931f, 0.15858242f, 0.13142857f, aspectRatio = 49f / 23f),
-                GamepadControl.RightBumper to GamepadPlacement(0.2743499f, 0.16354737f, 0.13142857f, aspectRatio = 49f / 23f),
-                GamepadControl.View to GamepadPlacement(0.7164752f, 0.16596085f, 0.13142857f, aspectRatio = 49f / 23f),
-                GamepadControl.Menu to GamepadPlacement(0.51629376f, 0.15752771f, 0.13142857f, aspectRatio = 49f / 23f),
-                GamepadControl.LeftBumper to GamepadPlacement(0.22630069f, 0.65287364f, 0.38285714f, aspectRatio = 44f / 67f),
-                GamepadControl.LeftTrigger to GamepadPlacement(0.090932384f, 0.5661213f, 0.5314286f, aspectRatio = 46f / 93f),
-                GamepadControl.RightTrigger to GamepadPlacement(0.8629122f, 0.5757875f, 0.61142856f, aspectRatio = 51f / 107f),
-                GamepadControl.A to GamepadPlacement(0.5118144f, 0.9990741f, 0.12f, aspectRatio = 171f / 21f),
-                GamepadControl.Dpad to GamepadPlacement(0.52264434f, 0.36743584f, 0.29f, visible = false),
-                GamepadControl.Guide to ReferenceLayout(340, 175).circle(237, 167, 10),
-            ),
     )

@@ -8,6 +8,7 @@ import application.phoneconnect.control.RemoteInput
 import application.phoneconnect.control.RemotePhase
 import application.phoneconnect.control.transport.RemoteSession
 import application.phoneconnect.files.transport.Files
+import application.phoneconnect.files.SelectedFile
 import application.phoneconnect.gamepad.GamepadState
 import application.phoneconnect.gamepad.PcGamepad
 import application.phoneconnect.model.DeviceIdentity
@@ -17,6 +18,7 @@ import application.phoneconnect.security.InstallationStore
 import application.phoneconnect.security.publicKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -54,14 +56,15 @@ internal class PeerSessions(
         protocol: String,
         trustedPhoneKey: String? = null,
     ) {
-        if (protocol != PROTOCOL) attachFiles(socket, output, remote)
-        if (protocol in GAMEPAD_PROTOCOLS ||
-            protocol in listOf(CLIPBOARD_PROTOCOL, CONTROL_PROTOCOL, WEBCAM_PROTOCOL)
+        val baseProtocol = protocol.removeSuffix(FILE_BATCH_SUFFIX)
+        if (baseProtocol != PROTOCOL) attachFiles(socket, output, remote, protocol.endsWith(FILE_BATCH_SUFFIX))
+        if (baseProtocol in GAMEPAD_PROTOCOLS ||
+            baseProtocol in listOf(CLIPBOARD_PROTOCOL, CONTROL_PROTOCOL, WEBCAM_PROTOCOL)
         ) {
             attachClipboard(socket, output, remote)
         }
-        if (protocol in GAMEPAD_PROTOCOLS || protocol in listOf(CONTROL_PROTOCOL, WEBCAM_PROTOCOL)) {
-            attachRemote(socket, output, remote, protocol, trustedPhoneKey)
+        if (baseProtocol in GAMEPAD_PROTOCOLS || baseProtocol in listOf(CONTROL_PROTOCOL, WEBCAM_PROTOCOL)) {
+            attachRemote(socket, output, remote, baseProtocol, trustedPhoneKey)
         }
     }
 
@@ -412,6 +415,7 @@ internal class PeerSessions(
         socket: SSLSocket,
         output: DataOutputStream,
         remote: DeviceIdentity,
+        batchEnabled: Boolean,
     ): Files? {
         val save = saveDownload ?: return null
         return Files(
@@ -435,6 +439,7 @@ internal class PeerSessions(
             report = ::reportError,
             localId = store.id,
             peer = remote,
+            batchEnabled = batchEnabled,
             onProgress = { progress ->
                 mutableState.update { state ->
                     val updated =
@@ -455,7 +460,7 @@ internal class PeerSessions(
         name: String,
         size: Long,
         open: () -> InputStream,
-    ) {
+    ): Job? {
         val files = sessions[deviceId]?.let(fileSessions::get)
         if (files == null) {
             reportError(
@@ -465,9 +470,23 @@ internal class PeerSessions(
                     "Connect to the device before sending a file."
                 },
             )
-        } else {
-            files.send(name, size, open)
+            return null
         }
+        return files.send(name, size, open)
+    }
+
+    fun sendFiles(deviceId: String, selected: List<SelectedFile>): Job? {
+        if (selected.isEmpty()) return null
+        if (selected.size == 1) {
+            val file = selected.single()
+            return sendFile(deviceId, file.name, file.size, file.open)
+        }
+        val files = sessions[deviceId]?.let(fileSessions::get)
+        if (files == null) {
+            reportError("Connect to the device and update both apps before sending multiple files.")
+            return null
+        }
+        return files.sendBatch(selected)
     }
 
     fun approveIncomingFile(

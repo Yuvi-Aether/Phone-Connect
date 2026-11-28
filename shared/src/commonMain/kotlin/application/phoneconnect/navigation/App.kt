@@ -34,23 +34,32 @@ fun App(
     webcamContent: @Composable () -> Unit = {},
     onOpenGamepad: (() -> Unit)? = null,
     gamepadContent: @Composable () -> Unit = {},
+    controlBackHandler: @Composable (Boolean, () -> Unit) -> Unit = { _, _ -> },
 ) {
     val state by controller.state.collectAsState()
     AppTheme(state.theme) {
         var tab by remember { mutableStateOf(AppTab.Home) }
+        var controlPreviousTab by remember { mutableStateOf(AppTab.Home) }
+        val navigate: (AppTab) -> Unit = { target ->
+            if (target != tab) {
+                if (target == AppTab.Control) controlPreviousTab = tab
+                tab = target
+            }
+        }
+        val leaveControl = { navigate(controlPreviousTab) }
+        controlBackHandler(tab == AppTab.Control, leaveControl)
         var name by remember(state.device.name) { mutableStateOf(state.device.name) }
         val pairing = remember { PairingInputs() }
-        AppLayout(state, tab, { tab = it }) { currentTab ->
+        AppLayout(state, tab, navigate) { currentTab ->
             when (currentTab) {
                 AppTab.Home -> {
-                    HomeTab(state, controller, onSendFile, onSendClipboard) { tab = it }
+                    HomeTab(state, controller, onSendFile, onSendClipboard, navigate)
                 }
 
                 AppTab.Control -> {
                     if (state.device.platform == DevicePlatform.Android) {
-                        ControlScreen(state, controller, onBack = { tab = AppTab.Devices }, onOpenScreen = {
-                            tab =
-                                AppTab.Screen
+                        ControlScreen(state, controller, onBack = leaveControl, onOpenScreen = {
+                            navigate(AppTab.Screen)
                         })
                     } else {
                         ControlTab(state, controller)

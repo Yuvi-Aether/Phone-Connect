@@ -10,7 +10,7 @@ internal class GamepadProfiles(
 
     fun initial(): GamepadProfile {
         val name = preferences.getString("layout", null)
-        return read(GamepadLayout.entries.firstOrNull { it.name == name } ?: GamepadLayout.Racing)
+        return read(GamepadLayout.entries.firstOrNull { it.name == name } ?: GamepadLayout.Xbox)
     }
 
     fun select(layout: GamepadLayout): GamepadProfile {
@@ -48,22 +48,15 @@ internal class GamepadProfiles(
                         )
                 }.toMap()
         val motionMode = preferences.getString("$prefix.motionMode", null)
-        val profile =
-            GamepadProfile(
-                layout = layout,
-                overrides = overrides,
-                sensitivity = number("$prefix.sensitivity", defaults.sensitivity, GamepadProfile.sensitivities),
-                deadZone = number("$prefix.deadZone", defaults.deadZone, GamepadProfile.deadZones),
-                curve = number("$prefix.curve", defaults.curve, GamepadProfile.responseCurves),
-                motionMode = GamepadMotionMode.entries.firstOrNull { it.name == motionMode } ?: defaults.motionMode,
-                motionRange = number("$prefix.motionRange", defaults.motionRange, GamepadProfile.motionRanges),
-            )
-        if (layout != GamepadLayout.Racing) return profile
-        return GamepadControl.entries.fold(profile) { current, control ->
-            val name = preferences.getString("$prefix.${control.name}.output", null)
-            val output = GamepadControl.entries.firstOrNull { it.name == name }
-            if (output != null) current.bind(control, output) else current
-        }
+        return GamepadProfile(
+            layout = layout,
+            overrides = overrides,
+            sensitivity = number("$prefix.sensitivity", defaults.sensitivity, GamepadProfile.sensitivities),
+            deadZone = number("$prefix.deadZone", defaults.deadZone, GamepadProfile.deadZones),
+            curve = number("$prefix.curve", defaults.curve, GamepadProfile.responseCurves),
+            motionMode = GamepadMotionMode.entries.firstOrNull { it.name == motionMode } ?: defaults.motionMode,
+            motionRange = number("$prefix.motionRange", defaults.motionRange, GamepadProfile.motionRanges),
+        )
     }
 
     fun save(profile: GamepadProfile) {
@@ -76,13 +69,6 @@ internal class GamepadProfiles(
                 .putFloat("$prefix.curve", profile.curve)
                 .putString("$prefix.motionMode", profile.motionMode.name)
                 .putFloat("$prefix.motionRange", profile.motionRange)
-        if (profile.layout == GamepadLayout.Racing) {
-            GamepadControl.entries.forEach { control ->
-                val key = "$prefix.${control.name}.output"
-                val output = profile.outputFor(control)
-                if (output == control) editor.remove(key) else editor.putString(key, output.name)
-            }
-        }
         GamepadControl.entries.forEach { control ->
             val key = "$prefix.${control.name}"
             val placement = profile.overrides[control]

@@ -2,11 +2,14 @@ package application.phoneconnect.files
 
 import application.phoneconnect.model.DeviceIdentity
 
+data class FileDetails(val name: String, val size: Long)
+
 data class IncomingFile(
     val id: String,
     val sender: DeviceIdentity,
     val name: String,
     val size: Long,
+    val files: List<FileDetails> = emptyList(),
 )
 
 enum class TransferStatus { Queued, InProgress, Saving, Completed, Failed, Cancelled }

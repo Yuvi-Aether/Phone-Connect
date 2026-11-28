@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
@@ -26,7 +27,7 @@ import application.phoneconnect.connection.needsConnectionService
 import application.phoneconnect.control.RemoteFeature
 import application.phoneconnect.control.RemotePhase
 import application.phoneconnect.control.ScreenCaptureService
-import application.phoneconnect.files.sendSelectedFile
+import application.phoneconnect.files.sendSelectedFiles
 import application.phoneconnect.gamepad.GamepadActivity
 import application.phoneconnect.navigation.App
 import application.phoneconnect.navigation.AppSystemBars
@@ -79,12 +80,12 @@ class MainActivity : ComponentActivity() {
         }
     private var fileRecipient: String? = null
     private val filePicker =
-        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
             val peer = fileRecipient
             fileRecipient = null
-            if (uri != null && peer != null) {
+            if (uris.isNotEmpty() && peer != null) {
                 lifecycleScope.launch(Dispatchers.IO) {
-                    contentResolver.sendSelectedFile(controller, peer, uri)
+                    contentResolver.sendSelectedFiles(controller, peer, uris)
                 }
             }
         }
@@ -152,6 +153,7 @@ class MainActivity : ComponentActivity() {
             AppSystemBars(state.theme)
             App(
                 controller,
+                controlBackHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 onScanQrCode = { scanPairingQrCode(controller) },
                 ensureLocalNetworkAccess = ::ensureLocalNetworkAccess,
                 onStartWebcam = { peer, front ->

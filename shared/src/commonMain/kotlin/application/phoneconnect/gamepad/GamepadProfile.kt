@@ -3,7 +3,6 @@ package application.phoneconnect.gamepad
 enum class GamepadLayout {
     Xbox,
     PlayStation,
-    Racing,
     Custom,
 }
 
@@ -23,7 +22,6 @@ data class GamepadProfile(
     val curve: Float = 1f,
     val motionMode: GamepadMotionMode = GamepadMotionMode.Touch,
     val motionRange: Float = 45f,
-    private val bindings: Map<GamepadControl, GamepadControl> = emptyMap(),
 ) {
     companion object {
         val controlSizes = 0.09f..0.72f
@@ -36,9 +34,7 @@ data class GamepadProfile(
     fun placement(control: GamepadControl): GamepadPlacement =
         overrides[control]
             ?: referencePlacements[layout]?.get(control)
-            ?: customPlacements.getValue(control).let {
-                if (layout == GamepadLayout.Racing) it.copy(visible = false) else it
-            }
+            ?: customPlacements.getValue(control)
 
     fun updatePlacement(
         control: GamepadControl,
@@ -46,33 +42,7 @@ data class GamepadProfile(
     ): GamepadProfile = copy(overrides = overrides + (control to placement))
 
     fun restoreLayout(): GamepadProfile = copy(overrides = emptyMap())
-
-    fun outputFor(control: GamepadControl): GamepadControl =
-        if (layout == GamepadLayout.Racing) bindings[control] ?: control else control
-
-    fun bind(
-        control: GamepadControl,
-        output: GamepadControl,
-    ): GamepadProfile {
-        val previous = outputFor(control)
-        if (layout != GamepadLayout.Racing || output == previous || output !in control.outputChoices()) return this
-        val other = control.outputChoices().first { outputFor(it) == output }
-        val next = bindings + (control to output) + (other to previous)
-        return copy(bindings = next.filter { (input, target) -> input != target })
-    }
 }
-
-private val buttonOutputs = GamepadControl.entries.filter { it.buttonBit != 0 }
-private val stickOutputs = listOf(GamepadControl.LeftStick, GamepadControl.RightStick)
-private val pedalOutputs = listOf(GamepadControl.LeftTrigger, GamepadControl.RightTrigger)
-
-internal fun GamepadControl.outputChoices(): List<GamepadControl> =
-    when (this) {
-        in buttonOutputs -> buttonOutputs
-        in stickOutputs -> stickOutputs
-        in pedalOutputs -> pedalOutputs
-        else -> listOf(this)
-    }
 
 private val customPlacements =
     mapOf(
@@ -103,21 +73,5 @@ private val layoutLabels =
                 GamepadControl.LeftClick to "LS click",
                 GamepadControl.RightClick to "RS click",
                 GamepadControl.Guide to "Guide",
-            ),
-        GamepadLayout.Racing to
-            mapOf(
-                GamepadControl.LeftStick to "Steering",
-                GamepadControl.RightStick to "Look",
-                GamepadControl.LeftTrigger to "Brake",
-                GamepadControl.RightTrigger to "Throttle",
-                GamepadControl.A to "Handbrake",
-                GamepadControl.B to "+ Gear",
-                GamepadControl.X to "− Gear",
-                GamepadControl.Y to "Rewind",
-                GamepadControl.LeftBumper to "Clutch",
-                GamepadControl.RightBumper to "Cam",
-                GamepadControl.LeftClick to "Horn",
-                GamepadControl.View to "Map",
-                GamepadControl.Menu to "Pause",
             ),
     )

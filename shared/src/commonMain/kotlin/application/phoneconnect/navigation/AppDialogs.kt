@@ -1,9 +1,15 @@
 package application.phoneconnect.navigation
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import application.phoneconnect.files.IncomingFile
 import application.phoneconnect.files.formatTransferBytes
 import application.phoneconnect.pairing.PairingState
@@ -75,15 +81,17 @@ private fun IncomingFileDialog(
 ) {
     AlertDialog(
         onDismissRequest = { controller.approveIncomingFile(file.id, false) },
-        title = { Text("Download incoming file?") },
+        title = { Text(if (file.files.isEmpty()) "Download incoming file?" else "Download ${file.files.size} files?") },
         text = {
-            Text(
-                "${file.sender.name} wants to send you\n${file.name}\n${
-                    formatTransferBytes(
-                        file.size,
-                    )
-                }",
-            )
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${file.sender.name} wants to send you")
+                if (file.files.isEmpty()) {
+                    Text("${file.name}\n${formatTransferBytes(file.size)}")
+                } else {
+                    Text("${file.files.size} files · ${formatTransferBytes(file.files.sumOf { it.size })} total")
+                    file.files.forEach { Text("${it.name} · ${formatTransferBytes(it.size)}") }
+                }
+            }
         },
         confirmButton = {
             TextButton({
@@ -91,7 +99,7 @@ private fun IncomingFileDialog(
                     file.id,
                     true,
                 )
-            }) { Text("Download") }
+            }) { Text(if (file.files.isEmpty()) "Download" else "Download all") }
         },
         dismissButton = {
             TextButton({

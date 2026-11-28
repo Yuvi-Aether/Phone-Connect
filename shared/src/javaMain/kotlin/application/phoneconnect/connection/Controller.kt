@@ -3,6 +3,7 @@ package application.phoneconnect.connection
 import application.phoneconnect.control.PcInput
 import application.phoneconnect.control.RemoteFeature
 import application.phoneconnect.control.RemoteInput
+import application.phoneconnect.files.SelectedFile
 import application.phoneconnect.gamepad.GamepadState
 import application.phoneconnect.gamepad.PcGamepad
 import application.phoneconnect.model.ConnectionState
@@ -23,6 +24,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.DataInputStream
@@ -71,7 +75,7 @@ class Controller(
             if (!webcamEnabled) return@buildList
             add(WEBCAM_PROTOCOL)
             if (gamepadEnabled) addAll(GAMEPAD_PROTOCOLS)
-        }
+        }.flatMap { if (it == PROTOCOL) listOf(it) else listOf(it, it + FILE_BATCH_SUFFIX) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutableState =
         MutableStateFlow(
@@ -110,6 +114,14 @@ class Controller(
     private val client = ClientConnection(store, mutableState, scope, closed, sessions, sockets, pairing, features)
 
     init {
+        scope.launch {
+            state.map { it.message }.distinctUntilChanged().collectLatest { message ->
+                if (message != null) {
+                    delay(5000)
+                    mutableState.update { if (it.message == message) it.copy(message = null) else it }
+                }
+            }
+        }
         if (serverContext != null) scope.launch { startServer() }
         scope.launch {
             while (!closed.get()) {
@@ -460,6 +472,8 @@ class Controller(
         size: Long,
         open: () -> InputStream,
     ) = features.sendFile(deviceId, name, size, open)
+
+    fun sendFiles(deviceId: String, files: List<SelectedFile>) = features.sendFiles(deviceId, files)
 
     override fun approveIncomingFile(
         id: String,

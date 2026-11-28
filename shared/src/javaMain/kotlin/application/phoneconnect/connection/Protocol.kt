@@ -18,6 +18,7 @@ import javax.net.ssl.X509TrustManager
 
 internal const val PROTOCOL = "PHONE_CONNECT_1"
 internal const val FILE_PROTOCOL = "PHONE_CONNECT_2"
+internal const val FILE_BATCH_SUFFIX = "_BATCH"
 internal const val CLIPBOARD_PROTOCOL = "PHONE_CONNECT_3"
 internal const val CONTROL_PROTOCOL = "PHONE_CONNECT_4"
 internal const val WEBCAM_PROTOCOL = "PHONE_CONNECT_5"

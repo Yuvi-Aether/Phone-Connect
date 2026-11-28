@@ -115,7 +115,7 @@ fun ControlScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onBack, Modifier.semantics { contentDescription = "Back to Devices" }) {
+                IconButton(onBack, Modifier.semantics { contentDescription = "Back to previous tab" }) {
                     Text(
                         "←",
                         fontSize = 28.sp,

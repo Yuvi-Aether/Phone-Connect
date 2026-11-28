@@ -23,7 +23,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
@@ -65,20 +64,19 @@ internal data class GamepadSkin(
         )
 }
 
+private val xboxSkin = GamepadSkin(
+    Color(0xFF171A1E), Color(0xFF69727B), Color(0xFF343B43), Color(0xFF353B44),
+    Color(0xFF22282E), Color(0xFF404952), Color(0xFF4D555E), Color(0xFF8BD481),
+)
+
 internal val gamepadSkins =
     mapOf(
-        GamepadLayout.Xbox to GamepadSkin(
-            Color(0xFF171A1E), Color(0xFF69727B), Color(0xFF343B43), Color(0xFF353B44),
-            Color(0xFF22282E), Color(0xFF404952), Color(0xFF4D555E), Color(0xFF8BD481),
-        ),
+        GamepadLayout.Xbox to xboxSkin,
         GamepadLayout.PlayStation to GamepadSkin(
             Color(0xFF15171D), Color(0xFF707987), Color(0xFF343B46), Color(0xFF3E4653),
             Color(0xFF242933), Color(0xFF525E6E), Color(0xFF454E5C), Color(0xFF8CB9FF),
         ),
-        GamepadLayout.Racing to GamepadSkin(
-            Color(0xFF171A20), Color(0xFF777777), Color(0xFF343A46), Color(0xFF515967),
-            Color(0xFF424B58), Color(0xFF515967), Color(0xFF454E5C), Color(0xFF929BA8),
-        ),
+        GamepadLayout.Custom to xboxSkin,
     )
 
 private val xboxLetters =
@@ -106,31 +104,24 @@ internal fun ReferenceControlFace(
     selected: Boolean,
     modifier: Modifier,
 ) {
-    val layout = profile.layout
-    val output = profile.outputFor(control)
-    val racing = layout == GamepadLayout.Racing
+    val layout = if (profile.layout == GamepadLayout.Custom) GamepadLayout.Xbox else profile.layout
     val ps5 = layout == GamepadLayout.PlayStation
-    val wheel = racing && control == GamepadControl.LeftStick
     val trigger = control == GamepadControl.LeftTrigger || control == GamepadControl.RightTrigger
     val shoulder = trigger || control == GamepadControl.LeftBumper || control == GamepadControl.RightBumper
-    val ring = control.isStick() || (!racing && control in faceButtons) ||
-        (racing && control == GamepadControl.LeftClick) || (layout == GamepadLayout.Xbox && control == GamepadControl.Dpad)
+    val ring = control.isStick() || control in faceButtons || (layout == GamepadLayout.Xbox && control == GamepadControl.Dpad)
     val base =
         when {
-            wheel || (ps5 && control == GamepadControl.Dpad) -> Color.Transparent
+            ps5 && control == GamepadControl.Dpad -> Color.Transparent
             control.isStick() || control == GamepadControl.Dpad -> skin.stickWell
-            racing && control == GamepadControl.LeftClick -> skin.stickWell
-            racing && control == GamepadControl.LeftTrigger -> Color(0xFF993E41)
-            racing && control == GamepadControl.RightTrigger -> Color(0xFF267D54)
             ps5 && control in faceButtons -> Color(0xFF303641)
             shoulder -> skin.shoulder
             else -> skin.button
         }
-    val pressed = input.pressed(output)
+    val pressed = input.pressed(control)
     val border =
         when {
             selected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-            base == Color.Transparent || racing -> null
+            base == Color.Transparent -> null
             ps5 && control in faceButtons -> BorderStroke(1.dp, if (pressed) skin.accent else Color(0xFF626A76))
             ps5 && !control.isStick() -> null
             else -> BorderStroke(1.dp, if (pressed) skin.accent else skin.edge)
@@ -142,9 +133,8 @@ internal fun ReferenceControlFace(
         border = border,
     ) {
         when {
-            wheel -> RacingWheel(input.stick(output).x, skin.accent)
             control.isStick() -> ReferenceStick(
-                input.stick(output),
+                input.stick(control),
                 control == GamepadControl.LeftStick,
                 skin,
                 layout,
@@ -154,7 +144,7 @@ internal fun ReferenceControlFace(
                 control = control,
                 layout = layout,
                 pressed = pressed,
-                pressure = if (trigger) input.trigger(output) else 0f,
+                pressure = if (trigger) input.trigger(control) else 0f,
             )
         }
     }
@@ -186,13 +176,8 @@ private fun ReferenceButton(
         if (layout == GamepadLayout.Xbox && (control == GamepadControl.View || control == GamepadControl.Menu)) {
             XboxCenterIcon(view = control == GamepadControl.View)
         } else {
-            val label =
-                if (layout == GamepadLayout.Racing && control == GamepadControl.Menu) {
-                    "Ⅱ"
-                } else {
-                    control.displayLabel(layout)
-                }
-            val faceButton = layout != GamepadLayout.Racing && control in faceButtons
+            val label = control.displayLabel(layout)
+            val faceButton = control in faceButtons
             val heightLimit = maxHeight.value * if (faceButton) 0.65f else 0.46f
             val widthLimit = maxWidth.value / (0.66f * label.length)
             Text(
@@ -283,21 +268,6 @@ private fun ReferenceDpad(direction: GamepadDirection, skin: GamepadSkin) {
             rotate(index * 90f) {
                 drawPath(arrow, if (active) skin.accent else Color(0xFFD0D5D9))
             }
-        }
-    }
-}
-
-@Composable
-private fun RacingWheel(steering: Float, rim: Color) {
-    Canvas(Modifier.fillMaxSize()) {
-        val radius = size.minDimension / 2f
-        rotate(steering * 100f) {
-            drawCircle(rim, radius * 0.87f, style = Stroke(radius * 0.23f))
-            val spokeWidth = radius * 0.20f
-            drawLine(rim, center + Offset(-0.79f, -0.33f) * radius, center, spokeWidth, StrokeCap.Round)
-            drawLine(rim, center + Offset(0.79f, -0.33f) * radius, center, spokeWidth, StrokeCap.Round)
-            drawLine(rim, center, center + Offset(0f, 0.88f) * radius, spokeWidth, StrokeCap.Round)
-            drawCircle(Color(0xFF424B58), radius * 0.35f)
         }
     }
 }

@@ -1,5 +1,12 @@
 # Phone Connect
 
+<div>
+
+[![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF?style=for-the-badge&logo=kotlin)](https://kotlinlang.org/docs/multiplatform.html)
+![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-0078D4?style=for-the-badge)
+![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=for-the-badge)
+</div>
 Kotlin Multiplatform app for Android phones and Windows PCs. Phone Connect provides QR pairing,
 trusted-device management, two-way file transfers, clipboard text, phone screen mirroring, and phone-to-PC
 touchpad and keyboard control, and a phone webcam over an authenticated local connection.
@@ -110,10 +117,12 @@ Updated names reach connected peers on the next heartbeat.
 
 ## Send and download files
 
-Update both apps to the Phase 2 build. Once the devices are connected, select **Send file** next to
-the receiving device and choose a file. The receiving device shows the sender, filename,
-and size and asks whether to **Download** or **Decline**. The sender starts streaming only after
+Update both apps to the Phase 2 build. Once the devices are connected, select **Send files** next to
+the receiving device and choose one or more files. For multiple files, the receiving device shows
+the sender, file list, and total size in one prompt with **Download all** and **Decline**.
+One approval covers only that selection, which transfers one file at a time. The sender starts streaming only after
 approval. Offers expire after 60 seconds. Keep both apps open until the sender confirms completion.
+In-app notices clear after five seconds; download approval prompts remain until answered or expired.
 The connection checks file-transfer support during authentication. A device running Phase 1 can
 stay connected, and attempts to send it a file show a message to update both apps.
 Both screens show a progress bar, percentage, transferred and total size, current speed, and an
@@ -241,13 +250,14 @@ GameMode targets **250 Hz** during play. The Windows GameMode tab shows the targ
 and how many updates actually arrive per second. The game samples input on its own
 schedule. Older GameMode versions that predate UDP use TLS for controller input.
 
-Racing is the default layout. Open the controller menu with the three-dot button
-at the bottom left. Choose **Xbox**, **PlayStation**, **Racing**, or **Custom**.
+Xbox is the default layout. Open the controller menu with the three-dot button
+at the bottom left. Choose **Xbox**, **PlayStation**, or **Custom**.
+Custom uses the Xbox colors and control styling.
 The menu stays open when you switch layouts. The PlayStation layout uses Xbox button labels.
 Tap the center of either PlayStation stick to click LS or RS.
-The PlayStation Home button and the controller icons in Xbox and Racing send the Xbox Guide input.
+The gamepad icon sends the Xbox Guide input.
 Drag the PlayStation touchpad to move the right stick. Lift your finger to
-release it, or tap the pad to send View. The Xbox, PlayStation, and Racing
+release it, or tap the pad to send View. The Xbox and PlayStation
 layouts use the full landscape display and position controls around the camera cutout.
 Both sticks, stick clicks,
 the D-pad, face and shoulder buttons, and independent analog triggers share
@@ -262,15 +272,10 @@ In a GameMode profile, open **Touch only** and choose **Tilt steering** or
 **Gyro aiming** when supported. Hold the phone in your playing position and tap
 **Recenter**. Gyro aiming keeps that center when you switch layouts and saves it for
 the next time you open GameMode on phones with a world-referenced rotation sensor.
-A touch on the corresponding stick or wheel takes over until
+A touch on the corresponding stick takes over until
 released. With accelerometer steering, hold the screen upright enough to use it
 like a wheel. **Edit profile** has motion range, sensitivity, dead zone, and
 response curve settings. [Android motion sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion)
-
-In **Racing**, slide up on **Throttle** or **Brake** for more pedal travel.
-Use the pedals with the wheel and gear buttons at the same time. To change a
-binding, open **Edit profile**, select a control, choose its **Xbox output**,
-and save. Selecting an output swaps it with the control that already uses it.
 
 Building the Windows x64 image requires the Visual Studio C++ desktop tools
 and Windows SDK 10.0.26100. The first build fetches and verifies the pinned

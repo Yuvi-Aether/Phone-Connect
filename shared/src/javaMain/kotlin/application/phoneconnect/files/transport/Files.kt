@@ -1,6 +1,8 @@
 package application.phoneconnect.files.transport
 
 import application.phoneconnect.files.IncomingFile
+import application.phoneconnect.files.FileDetails
+import application.phoneconnect.files.SelectedFile
 import application.phoneconnect.files.TransferDirection
 import application.phoneconnect.files.TransferProgress
 import application.phoneconnect.files.TransferRequest
@@ -39,7 +41,13 @@ internal class Files(
     private val localId: String,
     private val peer: DeviceIdentity,
     private val onProgress: (TransferProgress) -> Unit,
+    private val batchEnabled: Boolean = false,
 ) {
+    private class BatchDelivery(val files: List<FileDetails>) {
+        val id: String = UUID.randomUUID().toString()
+        val accepted = CompletableDeferred<Boolean>()
+    }
+
     private class Receipt(
         val offer: IncomingFile, val wireId: String, val progress: ProgressTracker
     ) {
@@ -129,20 +137,63 @@ internal class Files(
     private val lock = Any()
     private var incoming: Receipt? = null
     private var outgoing: Delivery? = null
+    private var outgoingBatch: BatchDelivery? = null
+    private var approvedBatchId: String? = null
+    private val approvedFiles = ArrayDeque<FileDetails>()
     private var closed = false
 
-    fun send(name: String, size: Long, open: () -> InputStream) {
+    fun send(name: String, size: Long, open: () -> InputStream): Job? = sendOne(name, size, open)
+
+    fun sendBatch(files: List<SelectedFile>): Job? {
+        if (!batchEnabled) {
+            report("Update Phone Connect on both devices to download multiple files with one approval.")
+            return null
+        }
+        val details = files.map { FileDetails(it.name, it.size) }
+        if (!validBatch(details)) {
+            report("Choose 2–1000 files with valid names and known sizes.")
+            return null
+        }
+        val batch = synchronized(lock) {
+            if (closed) return null
+            if (outgoing != null || outgoingBatch != null) {
+                report("Files are already being sent to this device.")
+                return null
+            }
+            BatchDelivery(details).also { outgoingBatch = it }
+        }
+        return scope.launch {
+            try {
+                for ((index, file) in files.withIndex()) {
+                    val sending = sendOne(file.name, file.size, file.open, batch, index == 0) ?: break
+                    sending.join()
+                    if (!batch.accepted.await() || synchronized(lock) { closed }) break
+                }
+            } finally {
+                runCatching { frame("FILE_BATCH_END", batch.id) }
+                synchronized(lock) { if (outgoingBatch === batch) outgoingBatch = null }
+            }
+        }
+    }
+
+    private fun sendOne(
+        name: String,
+        size: Long,
+        open: () -> InputStream,
+        batch: BatchDelivery? = null,
+        firstInBatch: Boolean = false,
+    ): Job? {
         if (!validName(name) || size < 0) {
             report("Choose a file with a valid name and a known size.")
-            return
+            return null
         }
         val delivery = synchronized(lock) {
-            if (closed) return
-            if (outgoing != null) {
+            if (closed) return null
+            if (outgoing != null || outgoingBatch !== batch) {
                 report("A file is already being sent to this device.")
-                return
+                return null
             }
-            val id = UUID.randomUUID().toString()
+            val id = if (firstInBatch) checkNotNull(batch).id else UUID.randomUUID().toString()
             val progress = ProgressTracker(
                 TransferProgress(TransferRequest(id, peer.id, name, size), peer = peer),
                 scope,
@@ -151,15 +202,25 @@ internal class Files(
             Delivery(id, progress).also { outgoing = it }
         }
         delivery.progress.status(TransferStatus.Queued)
-        scope.launch {
+        return scope.launch {
             var declined = false
             try {
                 report("Waiting for approval to send ${name}.")
-                frame("FILE_OFFER", delivery.id, delivery = delivery) {
-                    writeUTF(name)
-                    writeLong(size)
+                val manifest = batch?.files?.takeIf { firstInBatch }
+                frame(if (manifest == null) "FILE_OFFER" else "FILE_BATCH_OFFER", delivery.id, delivery = delivery) {
+                    if (manifest == null) {
+                        writeUTF(name)
+                        writeLong(size)
+                    } else {
+                        writeInt(manifest.size)
+                        manifest.forEach {
+                            writeUTF(it.name)
+                            writeLong(it.size)
+                        }
+                    }
                 }
                 val accepted = withTimeoutOrNull(65_000) { delivery.accepted.await() } ?: false
+                if (firstInBatch) batch?.accepted?.complete(accepted)
                 if (!accepted) {
                     if (delivery.stage.get() == TransferStatus.Cancelled) throw TransferCancelled()
                     delivery.stage.set(TransferStatus.Cancelled)
@@ -246,6 +307,7 @@ internal class Files(
                     report("Couldn't send ${name}.")
                 }
             } finally {
+                if (firstInBatch) batch?.accepted?.complete(false)
                 delivery.source = null
                 if (delivery.stage.get() != TransferStatus.Completed) {
                     runCatching { frame("FILE_CANCEL", delivery.id) }
@@ -262,6 +324,29 @@ internal class Files(
         require(id.length == 36)
         when (command) {
             "FILE_OFFER" -> offer(id, input.readUTF(), input.readLong(), sender)
+            "FILE_BATCH_OFFER" -> {
+                require(batchEnabled)
+                val count = input.readInt()
+                require(count in 2..1000)
+                val files = List(count) {
+                    val name = input.readUTF()
+                    require(validName(name))
+                    val size = input.readLong()
+                    require(size >= 0)
+                    FileDetails(name, size)
+                }
+                require(validBatch(files))
+                offer(id, files.first().name, files.first().size, sender, files)
+            }
+            "FILE_BATCH_END" -> {
+                require(batchEnabled)
+                synchronized(lock) {
+                    if (approvedBatchId == id) {
+                        approvedFiles.clear()
+                        approvedBatchId = null
+                    }
+                }
+            }
             "FILE_DATA" -> receiveData(id, input)
             "FILE_END" -> finish(id)
             "FILE_CANCEL" -> {
@@ -332,12 +417,28 @@ internal class Files(
         scope.launch { runCatching { delivery.source?.close() } }
     }
 
-    private fun offer(id: String, name: String, size: Long, sender: DeviceIdentity) {
+    private fun offer(
+        id: String,
+        name: String,
+        size: Long,
+        sender: DeviceIdentity,
+        files: List<FileDetails> = emptyList(),
+    ) {
+        var autoApproveId: String? = null
         val accepted = synchronized(lock) {
-            if (closed || incoming != null || !validName(name) || size < 0) {
+            if (closed || incoming != null || !validName(name) || size < 0 ||
+                (files.isNotEmpty() && approvedBatchId != null)
+            ) {
                 false
             } else {
-                val offer = IncomingFile(UUID.randomUUID().toString(), sender, name, size)
+                val autoApprove = files.isEmpty() && approvedFiles.firstOrNull() == FileDetails(name, size)
+                if (autoApprove) {
+                    approvedFiles.removeFirst()
+                } else {
+                    approvedFiles.clear()
+                    approvedBatchId = null
+                }
+                val offer = IncomingFile(UUID.randomUUID().toString(), sender, name, size, files)
                 val progress = ProgressTracker(
                     TransferProgress(
                         TransferRequest(offer.id, localId, name, size),
@@ -348,7 +449,7 @@ internal class Files(
                 val receipt = Receipt(offer, id, progress)
                 incoming = receipt
                 progress.status(TransferStatus.Queued)
-                prompt(receipt.offer, true)
+                if (autoApprove) autoApproveId = offer.id else prompt(receipt.offer, true)
                 receipt.timeout = scope.launch {
                     delay(60_000)
                     decide(receipt.offer.id, false)
@@ -357,6 +458,7 @@ internal class Files(
             }
         }
         if (!accepted) frame("FILE_DECLINE", id)
+        autoApproveId?.let { decide(it, true) }
     }
 
     fun decide(id: String, approve: Boolean) {
@@ -374,6 +476,10 @@ internal class Files(
                 receipt.temporary = File.createTempFile("incoming-", ".part", directory)
                 receipt.stream = receipt.temporary!!.outputStream().buffered(CHUNK)
                 receipt.buffer = ByteArray(CHUNK)
+                if (receipt.offer.files.isNotEmpty()) {
+                    approvedBatchId = receipt.wireId
+                    approvedFiles.addAll(receipt.offer.files.drop(1))
+                }
             } catch (_: Exception) {
                 discard(receipt, TransferStatus.Failed, "Couldn't start the download")
                 report("Couldn't start the download.")
@@ -441,6 +547,9 @@ internal class Files(
 
     fun close() = synchronized(lock) {
         closed = true
+        approvedFiles.clear()
+        approvedBatchId = null
+        outgoingBatch?.accepted?.cancel()
         incoming?.let { discard(it, TransferStatus.Failed, "Connection interrupted") }
         outgoing?.progress?.status(TransferStatus.Failed, "Connection interrupted")
         outgoing?.accepted?.cancel()
@@ -466,6 +575,8 @@ internal class Files(
     private companion object {
         val COMMANDS = setOf(
             "FILE_OFFER",
+            "FILE_BATCH_OFFER",
+            "FILE_BATCH_END",
             "FILE_ACCEPT",
             "FILE_DECLINE",
             "FILE_DATA",
@@ -475,6 +586,10 @@ internal class Files(
             "FILE_FAILED"
         )
         val illegal = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
+        fun validBatch(files: List<FileDetails>): Boolean =
+            files.size in 2..1000 && files.all { validName(it.name) && it.size >= 0 } &&
+                runCatching { files.fold(0L) { total, file -> Math.addExact(total, file.size) } }.isSuccess
+
         fun validName(name: String) =
             name.isNotBlank() && name.length <= 200 && !name.endsWith('.') && !name.endsWith(' ') && name.none { it in illegal || it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
     }

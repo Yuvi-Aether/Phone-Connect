@@ -70,7 +70,7 @@ internal class GamepadInput(
         var state = touchState
         val gyro = motionStick
         if (motionControl != null && gyro != null && !touchingMotionControl) {
-            state = state.withStick(profile.outputFor(motionControl), gyro)
+            state = state.withStick(motionControl, gyro)
         }
         val pad = touchpadStick
         if (pad != null && !touchingRightStick) {

@@ -14,6 +14,7 @@ import application.phoneconnect.model.ConnectionStatus
 import application.phoneconnect.model.DevicePlatform
 import application.phoneconnect.files.TransferDirection
 import application.phoneconnect.files.TransferStatus
+import application.phoneconnect.files.SelectedFile
 import application.phoneconnect.gamepad.GamepadControl
 import application.phoneconnect.gamepad.GamepadState
 import application.phoneconnect.gamepad.PcGamepad
@@ -1462,6 +1463,59 @@ class ConnectionTest {
             transfer(devices.pc, devices.phone, devices.phoneStore.id, "phone")
             // The next transfer adds to the existing history on both devices.
             transfer(devices.phone, devices.pc, devices.pcStore.id, "pc")
+        }
+    }
+
+    @Test
+    fun selectedFilesShareOneApprovalAndTheNextBatchNeedsNewConsent() = runBlocking {
+        Devices().use { devices ->
+            devices.pair()
+            suspend fun sendBatch(sender: Controller, receiver: Controller, peer: String, prefix: String) {
+                withTimeout(15_000) {
+                    val opened = AtomicInteger()
+                    val selected = List(3) { index ->
+                        SelectedFile("batch-$index.bin", 1) {
+                            opened.incrementAndGet()
+                            byteArrayOf(index.toByte()).inputStream()
+                        }
+                    }
+                    val sending = assertNotNull(sender.sendFiles(peer, selected))
+                    while (receiver.state.value.incomingFiles.isEmpty()) delay(10)
+                    val offer = receiver.state.value.incomingFiles.single()
+                    assertEquals(selected.map { it.name }, offer.files.map { it.name })
+                    assertEquals(3L, offer.files.sumOf { it.size })
+                    assertEquals(0, opened.get())
+                    receiver.approveIncomingFile(offer.id, true)
+                    sending.join()
+                    assertEquals(3, opened.get())
+                    assertTrue(receiver.state.value.incomingFiles.isEmpty())
+                    repeat(3) { index ->
+                        assertContentEquals(
+                            byteArrayOf(index.toByte()),
+                            File(devices.directory, "$prefix-batch-$index.bin").readBytes(),
+                        )
+                    }
+                    val declined = assertNotNull(sender.sendFiles(peer, selected))
+                    while (receiver.state.value.incomingFiles.isEmpty()) delay(10)
+                    receiver.approveIncomingFile(receiver.state.value.incomingFiles.single().id, false)
+                    declined.join()
+                    assertEquals(3, opened.get())
+                }
+            }
+            sendBatch(devices.pc, devices.phone, devices.phoneStore.id, "phone")
+            sendBatch(devices.phone, devices.pc, devices.pcStore.id, "pc")
+        }
+    }
+
+    @Test
+    fun noticesClearFiveSecondsAfterTheLatestMessage() = runBlocking {
+        Devices().use { devices ->
+            devices.pc.reportError("First notice")
+            delay(3000)
+            devices.pc.reportError("Latest notice")
+            delay(2500)
+            assertEquals("Latest notice", devices.pc.state.value.message)
+            await { devices.pc.state.value.message == null }
         }
     }
 
