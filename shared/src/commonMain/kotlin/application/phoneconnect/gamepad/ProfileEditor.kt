@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.absoluteOffset
@@ -53,7 +54,6 @@ internal fun ProfileEditor(
     hide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val placement = profile.placement(selected)
     BoxWithConstraints(modifier, contentAlignment = AbsoluteAlignment.CenterRight) {
         val width = minOf(248.dp, maxWidth)
         val height = maxHeight * 0.82f
@@ -84,53 +84,7 @@ internal fun ProfileEditor(
                     }
                     TextButton(hide) { Text("Hide") }
                 }
-                Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        "Drag the title to move this panel. Drag a control to move it.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    TextButton(
-                        onClick = { onEdit(profile.restoreLayout()) },
-                        enabled = profile.overrides.isNotEmpty(),
-                    ) {
-                        Text("Restore layout")
-                    }
-                    ControlMenu(profile.layout, selected, onSelect)
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Visible")
-                        Switch(
-                            placement.visible,
-                            { onEdit(profile.updatePlacement(selected, placement.copy(visible = it))) },
-                        )
-                    }
-                    ProfileSlider("Control size", placement.size, GamepadProfile.controlSizes) {
-                        onEdit(profile.updatePlacement(selected, placement.copy(size = it)))
-                    }
-                    ProfileSlider(
-                        "Motion range",
-                        profile.motionRange,
-                        GamepadProfile.motionRanges,
-                        "${profile.motionRange.roundToInt()}°",
-                    ) {
-                        onEdit(profile.copy(motionRange = it))
-                    }
-                    ProfileSlider("Sensitivity", profile.sensitivity, GamepadProfile.sensitivities) {
-                        onEdit(profile.copy(sensitivity = it))
-                    }
-                    ProfileSlider("Dead zone", profile.deadZone, GamepadProfile.deadZones) {
-                        onEdit(profile.copy(deadZone = it))
-                    }
-                    ProfileSlider("Response curve", profile.curve, GamepadProfile.responseCurves) {
-                        onEdit(profile.copy(curve = it))
-                    }
-                }
+                ProfileFields(profile, selected, onSelect, onEdit)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(cancel) { Text("Cancel") }
                     Spacer(Modifier.weight(1f))
@@ -171,4 +125,61 @@ private fun ProfileSlider(
 ) {
     Text("$label $formattedValue", style = MaterialTheme.typography.labelMedium)
     Slider(value = value, onValueChange = onChange, modifier = Modifier.height(36.dp), valueRange = range)
+}
+
+@Composable
+private fun ColumnScope.ProfileFields(
+    profile: GamepadProfile,
+    selected: GamepadControl,
+    onSelect: (GamepadControl) -> Unit,
+    onEdit: (GamepadProfile) -> Unit,
+) {
+    val placement = profile.placement(selected)
+    Column(
+        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            "Drag the title to move this panel. Drag a control to move it.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        TextButton(
+            onClick = { onEdit(profile.restoreLayout()) },
+            enabled = profile.overrides.isNotEmpty(),
+        ) {
+            Text("Restore layout")
+        }
+        ControlMenu(profile.layout, selected, onSelect)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Visible")
+            Switch(
+                placement.visible,
+                { onEdit(profile.updatePlacement(selected, placement.copy(visible = it))) },
+            )
+        }
+        ProfileSlider("Control size", placement.size, GamepadProfile.controlSizes) {
+            onEdit(profile.updatePlacement(selected, placement.copy(size = it)))
+        }
+        ProfileSlider(
+            "Motion range",
+            profile.motionRange,
+            GamepadProfile.motionRanges,
+            "${profile.motionRange.roundToInt()}°",
+        ) {
+            onEdit(profile.copy(motionRange = it))
+        }
+        ProfileSlider("Sensitivity", profile.sensitivity, GamepadProfile.sensitivities) {
+            onEdit(profile.copy(sensitivity = it))
+        }
+        ProfileSlider("Dead zone", profile.deadZone, GamepadProfile.deadZones) {
+            onEdit(profile.copy(deadZone = it))
+        }
+        ProfileSlider("Response curve", profile.curve, GamepadProfile.responseCurves) {
+            onEdit(profile.copy(curve = it))
+        }
+    }
 }

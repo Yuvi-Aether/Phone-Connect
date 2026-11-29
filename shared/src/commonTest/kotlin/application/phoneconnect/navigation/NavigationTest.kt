@@ -8,12 +8,12 @@ import application.phoneconnect.control.RemotePhase
 import application.phoneconnect.control.RemoteSessionState
 import application.phoneconnect.devices.connectedDevices
 import application.phoneconnect.devices.connectedDevicesFirst
+import application.phoneconnect.model.AppState
 import application.phoneconnect.model.ConnectionState
 import application.phoneconnect.model.ConnectionStatus
 import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
 import application.phoneconnect.model.TrustedDevice
-import application.phoneconnect.pairing.PairingState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -46,7 +46,7 @@ class NavigationTest {
         val offline = device("00000000-0000-0000-0000-000000000001", "Offline phone")
         val online = device("00000000-0000-0000-0000-000000000002", "Connected phone")
         val state =
-            PairingState(
+            AppState(
                 device = DeviceIdentity("00000000-0000-0000-0000-000000000003", "PC", DevicePlatform.Windows),
                 trustedDevices = listOf(offline, online),
                 connections = listOf(ConnectionState(online.identity.id, ConnectionStatus.Connected)),

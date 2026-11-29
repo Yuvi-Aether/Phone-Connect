@@ -22,7 +22,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import application.phoneconnect.model.AppState
+import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
+import application.phoneconnect.model.Endpoint
 
 internal class PairingInputs {
     var host by mutableStateOf("")
@@ -35,7 +38,7 @@ internal class PairingInputs {
 
 @Composable
 internal fun PairingCard(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     inputs: PairingInputs,
     onScanQrCode: () -> Unit,
@@ -82,7 +85,7 @@ private fun PairingHeader(
 
 @Composable
 private fun PcPairing(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     inputs: PairingInputs,
     qrContent: @Composable (String) -> Unit,
@@ -117,9 +120,9 @@ private fun PcPairing(
         )
         qrContent(offer.encode())
         Text(
-            "PC identity: ${offer.device.id.take(8)} · ${
+            "PC identity: ${offer.device.id.take(DeviceIdentity.DISPLAY_ID_LENGTH)} · ${
                 offer.certificateFingerprint.take(
-                    12,
+                    FINGERPRINT_DISPLAY_LENGTH,
                 )
             }",
         )
@@ -131,7 +134,7 @@ private fun PcPairing(
 
 @Composable
 private fun PhonePairing(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     inputs: PairingInputs,
     onScanQrCode: () -> Unit,
@@ -149,7 +152,7 @@ private fun PhonePairing(
 
 @Composable
 private fun ManualPairing(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     inputs: PairingInputs,
     ensureLocalNetworkAccess: (() -> Unit) -> Unit,
@@ -208,7 +211,7 @@ private fun ManualPairingAddress(
     if (inputs.showAddress) {
         OutlinedTextField(
             inputs.manualAddress,
-            { inputs.manualAddress = it.take(15) },
+            { inputs.manualAddress = it.take(Endpoint.MAX_HOST_LENGTH) },
             label = { Text("PC address shown on Windows") },
             singleLine = true,
             enabled = !findingPc,
@@ -216,3 +219,5 @@ private fun ManualPairingAddress(
         )
     }
 }
+
+private const val FINGERPRINT_DISPLAY_LENGTH = 12

@@ -29,15 +29,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import application.phoneconnect.clipboard.ClipboardHistory
 import application.phoneconnect.files.TransferCard
+import application.phoneconnect.model.AppState
 import application.phoneconnect.model.ConnectionStatus
+import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
+import application.phoneconnect.model.Endpoint
 import application.phoneconnect.model.TrustedDevice
-import application.phoneconnect.pairing.PairingState
 import application.phoneconnect.pairing.PhoneConnectController
 
 @Composable
 internal fun ConnectedDevices(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     onSendFile: (String) -> Unit,
     onSendClipboard: (String) -> Unit,
@@ -67,7 +69,7 @@ internal fun ConnectedDevices(
 
 @Composable
 internal fun SharingActivity(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     onCopyClipboard: (String) -> Unit,
 ) {
@@ -84,7 +86,7 @@ internal fun SharingActivity(
 
 @Composable
 internal fun TrustedDevices(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     settings: Boolean,
     onSendFile: (String) -> Unit,
@@ -127,7 +129,7 @@ internal fun TrustedDevices(
 
 @Composable
 private fun TrustedDeviceCard(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     trusted: TrustedDevice,
     settings: Boolean,
@@ -147,7 +149,7 @@ private fun TrustedDeviceCard(
                 trusted.identity.name,
                 style = MaterialTheme.typography.titleMedium,
             )
-            Text("${trusted.identity.platform} · ${trusted.identity.id.take(8)}")
+            Text("${trusted.identity.platform} · ${trusted.identity.id.take(DeviceIdentity.DISPLAY_ID_LENGTH)}")
             ConnectionBadge(connection?.status)
             if (connection?.status == ConnectionStatus.Connected) {
                 Text(connection.detail, style = MaterialTheme.typography.bodySmall)
@@ -167,7 +169,8 @@ private fun TrustedDeviceCard(
                 )
             } else {
                 Text(
-                    "Reconnect from the phone. If this PC is missing from the phone’s trusted devices, create a new pairing code.",
+                    "Reconnect from the phone. " +
+                        "If this PC is missing from the phone’s trusted devices, create a new pairing code.",
                 )
             }
             TextButton({ controller.revoke(trusted.identity.id) }) { Text("Revoke pairing") }
@@ -178,7 +181,7 @@ private fun TrustedDeviceCard(
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun ConnectedDeviceActions(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     trusted: TrustedDevice,
     onSendFile: (String) -> Unit,
@@ -220,12 +223,12 @@ private fun ConnectedDeviceActions(
     }
 }
 
-internal fun PairingState.connectedDevices(): List<TrustedDevice> =
+internal fun AppState.connectedDevices(): List<TrustedDevice> =
     trustedDevices.filter { device ->
         connections.any { it.deviceId == device.identity.id && it.status == ConnectionStatus.Connected }
     }
 
-internal fun PairingState.connectedDevicesFirst(): List<TrustedDevice> {
+internal fun AppState.connectedDevicesFirst(): List<TrustedDevice> {
     val connected = connectedDevices().toSet()
     return trustedDevices.sortedByDescending { it in connected }
 }
@@ -253,7 +256,7 @@ private fun ConnectionBadge(status: ConnectionStatus?) {
 
 @Composable
 private fun ReconnectDevice(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     trusted: TrustedDevice,
     address: String,
@@ -262,7 +265,7 @@ private fun ReconnectDevice(
 ) {
     OutlinedTextField(
         address,
-        { onAddressChange(it.take(15)) },
+        { onAddressChange(it.take(Endpoint.MAX_HOST_LENGTH)) },
         singleLine = true,
         label = { Text("PC network address (optional)") },
         placeholder = { Text(trusted.endpoint?.host.orEmpty()) },

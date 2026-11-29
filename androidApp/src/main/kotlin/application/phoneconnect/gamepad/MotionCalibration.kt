@@ -8,6 +8,9 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 private const val MIN_SCREEN_GRAVITY = 0.25f
+internal const val MOTION_AXIS_COUNT = 3
+internal const val ROTATION_MATRIX_SIZE = MOTION_AXIS_COUNT * MOTION_AXIS_COUNT
+private const val RADIANS_TO_DEGREES = 180.0 / PI
 
 internal class MotionCalibration(
     initialOrientation: FloatArray? = null,
@@ -21,9 +24,15 @@ internal class MotionCalibration(
     ): GamepadMotionAngles? {
         if (matrix.any { !it.isFinite() }) return null
         val neutral = neutralOrientation ?: matrix.copyOf().also { neutralOrientation = it }
+
         // Columns are screen axes in world coordinates, so these dot products measure motion around the neutral grip.
-        fun relative(row: Int, column: Int): Float =
-            neutral[row] * matrix[column] + neutral[row + 3] * matrix[column + 3] + neutral[row + 6] * matrix[column + 6]
+        fun relative(
+            row: Int,
+            column: Int,
+        ): Float =
+            neutral[row] * matrix[column] +
+                neutral[row + MOTION_AXIS_COUNT] * matrix[column + MOTION_AXIS_COUNT] +
+                neutral[row + 2 * MOTION_AXIS_COUNT] * matrix[column + 2 * MOTION_AXIS_COUNT]
 
         return when (mode) {
             GamepadMotionMode.Steering -> {
@@ -38,7 +47,9 @@ internal class MotionCalibration(
                 GamepadMotionAngles(atan2(-x, z).degrees(), atan2(y, hypot(x, z)).degrees())
             }
 
-            GamepadMotionMode.Touch -> null
+            GamepadMotionMode.Touch -> {
+                null
+            }
         }
     }
 
@@ -46,11 +57,14 @@ internal class MotionCalibration(
         if (screen.any { !it.isFinite() }) return null
         val acrossScreen = hypot(screen[0], screen[1])
         val gravity = hypot(acrossScreen, screen[2])
-        if (gravity == 0f || acrossScreen < gravity * MIN_SCREEN_GRAVITY) return null
-        val angle = atan2(-screen[0], screen[1])
-        val neutral = neutralTilt ?: angle.also { neutralTilt = it }
-        val delta = angle - neutral
-        return GamepadMotionAngles(atan2(sin(delta), cos(delta)).degrees())
+        return if (gravity == 0f || acrossScreen < gravity * MIN_SCREEN_GRAVITY) {
+            null
+        } else {
+            val angle = atan2(-screen[0], screen[1])
+            val neutral = neutralTilt ?: angle.also { neutralTilt = it }
+            val delta = angle - neutral
+            GamepadMotionAngles(atan2(sin(delta), cos(delta)).degrees())
+        }
     }
 }
 
@@ -59,7 +73,7 @@ internal fun remapToScreen(
     values: FloatArray,
     rotation: Int,
 ) {
-    for (index in values.indices step 3) {
+    for (index in values.indices step MOTION_AXIS_COUNT) {
         val x = values[index]
         val y = values[index + 1]
         when (rotation) {
@@ -81,4 +95,4 @@ internal fun remapToScreen(
     }
 }
 
-private fun Float.degrees(): Float = (this * (180.0 / PI)).toFloat()
+private fun Float.degrees(): Float = (this * RADIANS_TO_DEGREES).toFloat()

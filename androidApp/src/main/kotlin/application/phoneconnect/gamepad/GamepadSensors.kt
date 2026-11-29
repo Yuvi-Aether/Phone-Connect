@@ -22,7 +22,8 @@ internal class GamepadSensors(
     private val manager = context.getSystemService(SensorManager::class.java)
     private val gameRotation = manager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
     private val worldRotation =
-        manager?.takeIf { it.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null }
+        manager
+            ?.takeIf { it.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null }
             ?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
     private val gravitySensor =
         manager?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -54,8 +55,8 @@ internal class GamepadSensors(
                 return@callbackFlow
             }
             val useRotation = sensor != gravitySensor
-            val axes = FloatArray(if (useRotation) 9 else 3)
-            val gravity = FloatArray(3)
+            val axes = FloatArray(if (useRotation) ROTATION_MATRIX_SIZE else MOTION_AXIS_COUNT)
+            val gravity = FloatArray(MOTION_AXIS_COUNT)
             var screenRotation = displayRotation()
             var calibration = newCalibration(mode, screenRotation)
             var lastTimestamp = 0L
@@ -95,7 +96,10 @@ internal class GamepadSensors(
                         trySend(if (useRotation) calibration.orientation(axes, mode) else calibration.gravity(axes))
                     }
 
-                    override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
+                    override fun onAccuracyChanged(
+                        sensor: Sensor,
+                        accuracy: Int,
+                    ) = Unit
                 }
             if (!manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)) {
                 close()
@@ -104,7 +108,10 @@ internal class GamepadSensors(
             awaitClose { manager.unregisterListener(listener) }
         }.buffer(Channel.CONFLATED)
 
-    private fun newCalibration(mode: GamepadMotionMode, rotation: Int): MotionCalibration {
+    private fun newCalibration(
+        mode: GamepadMotionMode,
+        rotation: Int,
+    ): MotionCalibration {
         val center = aimingCenter?.takeIf { mode == GamepadMotionMode.Aiming }
         return MotionCalibration(center?.copyOf()?.also { remapToScreen(it, rotation) })
     }
@@ -112,10 +119,12 @@ internal class GamepadSensors(
     private fun captureAimingCenter(axes: FloatArray): Boolean {
         if (axes.any { !it.isFinite() }) return false
         val recentered = recenterRequested.remove(GamepadMotionMode.Aiming)
-        if (aimingCenter != null && !recentered) return false
-        aimingCenter = axes.copyOf()
-        // The game rotation sensor can reset its heading when restarted.
-        if (recentered && worldRotation != null) profiles.saveAimingCenter(axes)
-        return true
+        val capture = aimingCenter == null || recentered
+        if (capture) {
+            aimingCenter = axes.copyOf()
+            // The game rotation sensor can reset its heading when restarted.
+            if (recentered && worldRotation != null) profiles.saveAimingCenter(axes)
+        }
+        return capture
     }
 }

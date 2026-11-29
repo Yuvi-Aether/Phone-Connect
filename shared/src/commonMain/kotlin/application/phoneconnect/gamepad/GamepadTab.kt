@@ -22,13 +22,13 @@ import androidx.compose.ui.unit.dp
 import application.phoneconnect.control.RemoteFeature
 import application.phoneconnect.control.RemotePhase
 import application.phoneconnect.control.RemoteSessionState
+import application.phoneconnect.model.AppState
 import application.phoneconnect.model.DeviceIdentity
-import application.phoneconnect.pairing.PairingState
 import application.phoneconnect.pairing.PhoneConnectController
 
 @Composable
 internal fun GamepadTab(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     openGamepad: (() -> Unit)?,
     setupContent: @Composable () -> Unit,
@@ -43,41 +43,7 @@ internal fun GamepadTab(
                 Text("Open GameMode on each paired phone and tap Connect PC.")
             } else {
                 sessions.forEach { session ->
-                    val paired = state.trustedDevices.find { it.identity.id == session.peerId }
-                    val phone = paired?.identity?.name ?: "Phone"
-                    if (session.phase == RemotePhase.AwaitingConsent) {
-                        if (paired?.alwaysAllowGamepad == true) {
-                            Text("Connecting a controller from $phone…")
-                        } else {
-                            Text("Allow $phone to connect a game controller?")
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Button({ controller.approveRemote(session.peerId, session.feature, true) }) {
-                                    Text("Allow once")
-                                }
-                                OutlinedButton({ controller.setAlwaysAllowGamepad(session.peerId, true) }) {
-                                    Text("Allow always")
-                                }
-                                OutlinedButton({ controller.approveRemote(session.peerId, session.feature, false) }) {
-                                    Text("Decline")
-                                }
-                            }
-                        }
-                    } else {
-                        Text("Controller connected from $phone")
-                        val udp = session.gamepadUdp
-                        Text(
-                            if (udp == null) {
-                                "Local network · TLS"
-                            } else {
-                                val received = udp.receivedHz?.let { " · $it updates/s received" }.orEmpty()
-                                "Local network · UDP · ${udp.targetHz} Hz target$received"
-                            },
-                        )
-                        OutlinedButton({ controller.stopRemote(session.peerId, session.feature) }) { Text("Disconnect") }
-                    }
+                    GamepadPeerSession(state, session, controller)
                 }
             }
             if (openGamepad == null) {
@@ -103,13 +69,7 @@ fun GamepadConnection(
 ) {
     var choosePc by remember { mutableStateOf(false) }
     if (session != null) {
-        OutlinedButton(disconnect) {
-            Text(if (session.phase == RemotePhase.Active) "Disconnect" else "Waiting for PC · Cancel")
-        }
-        if (session.phase == RemotePhase.Active) {
-            val udp = session.gamepadUdp
-            Text(if (udp == null) "TLS" else "UDP · ${udp.targetHz} Hz target")
-        }
+        ConnectedGamepadInfo(session, disconnect)
     } else {
         Box {
             OutlinedButton(
@@ -121,17 +81,94 @@ fun GamepadConnection(
             ) {
                 Text(if (pcs.isEmpty()) "Connect PC in Devices" else "Connect PC")
             }
-            DropdownMenu(choosePc, onDismissRequest = { choosePc = false }) {
-                pcs.forEach { pc ->
-                    DropdownMenuItem(
-                        text = { Text(pc.name) },
-                        onClick = {
-                            choosePc = false
-                            connect(pc)
-                        },
-                    )
-                }
-            }
+            GamepadPcMenu(pcs, choosePc, { choosePc = false }, connect)
         }
+    }
+}
+
+@Composable
+private fun GamepadPeerSession(
+    state: AppState,
+    session: RemoteSessionState,
+    controller: PhoneConnectController,
+) {
+    val paired = state.trustedDevices.find { it.identity.id == session.peerId }
+    val phone = paired?.identity?.name ?: "Phone"
+    if (session.phase == RemotePhase.AwaitingConsent) {
+        if (paired?.alwaysAllowGamepad == true) {
+            Text("Connecting a controller from $phone…")
+        } else {
+            Text("Allow $phone to connect a game controller?")
+            GamepadConsent(session, controller)
+        }
+    } else {
+        Text("Controller connected from $phone")
+        val udp = session.gamepadUdp
+        Text(
+            if (udp == null) {
+                "Local network · TLS"
+            } else {
+                val received = udp.receivedHz?.let { " · $it updates/s received" }.orEmpty()
+                "Local network · UDP · ${udp.targetHz} Hz target$received"
+            },
+        )
+        OutlinedButton(
+            { controller.stopRemote(session.peerId, session.feature) },
+        ) { Text("Disconnect") }
+    }
+}
+
+@Composable
+private fun GamepadConsent(
+    session: RemoteSessionState,
+    controller: PhoneConnectController,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Button({ controller.approveRemote(session.peerId, session.feature, true) }) {
+            Text("Allow once")
+        }
+        OutlinedButton({ controller.setAlwaysAllowGamepad(session.peerId, true) }) {
+            Text("Allow always")
+        }
+        OutlinedButton({ controller.approveRemote(session.peerId, session.feature, false) }) {
+            Text("Decline")
+        }
+    }
+}
+
+@Composable
+private fun GamepadPcMenu(
+    pcs: List<DeviceIdentity>,
+    open: Boolean,
+    onDismiss: () -> Unit,
+    connect: (DeviceIdentity) -> Unit,
+) {
+    DropdownMenu(open, onDismissRequest = onDismiss) {
+        pcs.forEach { pc ->
+            DropdownMenuItem(
+                text = { Text(pc.name) },
+                onClick = {
+                    onDismiss()
+                    connect(pc)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConnectedGamepadInfo(
+    session: RemoteSessionState,
+    disconnect: () -> Unit,
+) {
+    OutlinedButton(disconnect) {
+        Text(if (session.phase == RemotePhase.Active) "Disconnect" else "Waiting for PC · Cancel")
+    }
+    if (session.phase == RemotePhase.Active) {
+        val udp = session.gamepadUdp
+        Text(if (udp == null) "TLS" else "UDP · ${udp.targetHz} Hz target")
     }
 }

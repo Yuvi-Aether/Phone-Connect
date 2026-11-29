@@ -22,8 +22,8 @@ internal class GamepadProfiles(
         preferences
             .getString("aimingCenter", null)
             ?.split(',')
-            ?.takeIf { it.size == 9 }
-            ?.let { entries -> FloatArray(9) { entries[it].toFloatOrNull() ?: Float.NaN } }
+            ?.takeIf { it.size == ROTATION_MATRIX_SIZE }
+            ?.let { entries -> FloatArray(ROTATION_MATRIX_SIZE) { entries[it].toFloatOrNull() ?: Float.NaN } }
             ?.takeIf { it.all(Float::isFinite) }
 
     fun saveAimingCenter(center: FloatArray) {

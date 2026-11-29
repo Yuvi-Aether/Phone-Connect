@@ -16,8 +16,9 @@ internal object WindowsGamepad {
     }
 
     val available: Boolean
-        get() = Platform.isWindows() && Platform.ARCH == "x86-64" &&
-            WindowsGamepad::class.java.getResource(LIBRARY) != null
+        get() =
+            Platform.isWindows() && Platform.ARCH == "x86-64" &&
+                WindowsGamepad::class.java.getResource(LIBRARY) != null
 
     fun driverReady(): Boolean = api.gamepadDriverReady() != 0
 

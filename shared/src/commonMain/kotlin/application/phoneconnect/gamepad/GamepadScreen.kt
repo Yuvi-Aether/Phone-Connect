@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -54,11 +55,7 @@ fun GamepadScreen(
     selectProfile: (GamepadLayout) -> GamepadProfile,
     saveProfile: (GamepadProfile) -> Unit,
     close: () -> Unit,
-    activeSessionId: String?,
-    sendInput: (GamepadState) -> Unit,
-    motionSource: GamepadMotionSource,
-    sensorsActive: Boolean,
-    inputReset: Int = 0,
+    input: GamepadScreenInput,
     cutouts: List<IntRect> = emptyList(),
     connection: @Composable () -> Unit,
 ) {
@@ -68,152 +65,76 @@ fun GamepadScreen(
             ThemePreference.Light -> false
             ThemePreference.Dark -> true
         }
-    val editor = remember { LayoutEditor(initialProfile) }
+    val select by rememberUpdatedState(selectProfile)
+    val save by rememberUpdatedState(saveProfile)
+    val send by rememberUpdatedState(input.send)
+    val editor = remember { LayoutEditor(initialProfile, { select(it) }, { save(it) }) }
+    val editing = editor.draft != null
+    val playing =
+        remember(editor.profile, editing, input.sessionId, input.resetGeneration) {
+            GamepadPlayState(GamepadInput(editor.profile))
+        }
     val skin = gamepadSkins[editor.profile.layout]
     val colors = remember(skin, dark) { skin?.colorScheme() ?: if (dark) darkColorScheme() else lightColorScheme() }
+    val modes = input.motionSource.modes
+    val motionMode = editor.profile.motionMode.takeIf { it in modes } ?: GamepadMotionMode.Touch
+    val publish: (GamepadState) -> Unit = { playing.publish(it, send) }
     MaterialTheme(colors) {
-        val editing = editor.draft != null
-        var optionsOpen by remember { mutableStateOf(false) }
-        var editorVisible by remember { mutableStateOf(false) }
-        val controls = remember(editor.profile, editing, activeSessionId, inputReset) { GamepadInput(editor.profile) }
-        var input by remember(controls) { mutableStateOf(GamepadState()) }
-        var motionReady by remember(controls) { mutableStateOf(false) }
-        val modes = motionSource.modes
-        val motionMode = editor.profile.motionMode.takeIf { it in modes } ?: GamepadMotionMode.Touch
-        val send by rememberUpdatedState(sendInput)
-        val publish: (GamepadState) -> Unit = { next ->
-            if (next != input) {
-                input = next
-                send(next)
-            }
-        }
-        LaunchedEffect(controls, motionSource, motionMode, sensorsActive) {
-            motionReady = false
-            input = controls.motion(null)
-            send(input)
-            if (motionMode != GamepadMotionMode.Touch && sensorsActive && !editing) {
-                motionSource.samples(motionMode).collectLatest { angles ->
-                    motionReady = angles != null
-                    publish(controls.motion(angles))
-                    if (angles != null) {
-                        delay(MOTION_TIMEOUT_MILLIS)
-                        motionReady = false
-                        publish(controls.motion(null))
-                    }
-                }
-            }
-        }
-
-        val optionsLabel =
-            when {
-                !editing -> "GameMode options"
-                editorVisible -> "Hide profile editor"
-                else -> "Show profile editor"
-            }
-        val toggleOptions: () -> Unit = {
-            if (editing) editorVisible = !editorVisible else optionsOpen = true
-        }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(skin?.panel ?: MaterialTheme.colorScheme.surfaceContainerLow),
-        ) {
-            GamepadBoard(
-                profile = editor.draft ?: editor.profile,
-                input = input,
-                selection = editor.selected.takeIf { editing },
-                modifier = Modifier.fillMaxSize(),
-                cutouts = cutouts,
-                optionsLabel = optionsLabel,
-                onOptions = toggleOptions,
-                onInput = { control, sample -> publish(controls.touch(control, sample)) },
-                onTouchpadMove = { sample -> publish(controls.touchpad(sample)) },
-                onTouchpadPress = { pressed -> publish(controls.pressTouchpad(pressed)) },
-                onSelect = { editor.selected = it },
-                onMove = editor::move,
+        GamepadMotion(playing, input.motionSource, motionMode, input.sensorsActive, editing, input.send)
+        GamepadSurface(editor, playing, skin, cutouts, publish)
+        if (editor.optionsOpen) {
+            GamepadOptionsPanel(
+                editor,
+                playing,
+                input.motionSource,
+                motionMode,
+                input.sessionId,
+                close,
+                connection,
+                input.send,
             )
-            editor.draft?.takeIf { editorVisible }?.let { edited ->
-                ProfileEditor(
-                    edited,
-                    editor.selected,
-                    onSelect = { editor.selected = it },
-                    onEdit = { editor.draft = it },
-                    cancel = { editor.draft = null },
-                    save = { editor.save(saveProfile) },
-                    hide = { editorVisible = false },
-                    modifier =
-                        Modifier
-                            .matchParentSize()
-                            .zIndex(1f)
-                            .safeDrawingPadding()
-                            .padding(8.dp),
-                )
-            }
-        }
-
-        if (optionsOpen) {
-            val status =
-                when {
-                    motionMode != GamepadMotionMode.Touch && !motionReady -> "Waiting for motion · Touch controls available"
-                    activeSessionId != null -> "Controller connected"
-                    else -> "Layout preview"
-                }
-            GamepadOptions(status, dismiss = { optionsOpen = false }) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    connection()
-                    LayoutMenu(editor.profile.layout) {
-                        editor.profile = selectProfile(it)
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MotionMenu(motionMode, modes) { mode ->
-                        val updated = editor.profile.copy(motionMode = mode)
-                        saveProfile(updated)
-                        editor.profile = updated
-                        optionsOpen = false
-                    }
-                    if (motionMode != GamepadMotionMode.Touch) {
-                        TextButton({
-                            motionReady = false
-                            publish(controls.motion(null))
-                            motionSource.recenter(motionMode)
-                            optionsOpen = false
-                        }) { Text("Recenter") }
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(close) { Text("Exit GameMode") }
-                    Spacer(Modifier.weight(1f))
-                    Button({
-                        editor.draft = editor.profile
-                        editorVisible = true
-                        optionsOpen = false
-                    }) { Text("Edit profile") }
-                }
-            }
         }
     }
 }
 
 private class LayoutEditor(
     initial: GamepadProfile,
+    private val selectProfile: (GamepadLayout) -> GamepadProfile,
+    private val write: (GamepadProfile) -> Unit,
 ) {
+    var optionsOpen by mutableStateOf(false)
+    var editorVisible by mutableStateOf(false)
+    val optionsLabel: String
+        get() =
+            when {
+                draft == null -> "GameMode options"
+                editorVisible -> "Hide profile editor"
+                else -> "Show profile editor"
+            }
     var profile by mutableStateOf(initial)
     var draft by mutableStateOf<GamepadProfile?>(null)
     var selected by mutableStateOf(GamepadControl.LeftStick)
 
-    fun save(write: (GamepadProfile) -> Unit) {
+    fun save() {
         val edited = draft ?: return
         write(edited)
         profile = edited
         draft = null
+    }
+
+    fun select(layout: GamepadLayout) {
+        profile = selectProfile(layout)
+    }
+
+    fun changeMotion(mode: GamepadMotionMode) {
+        val updated = profile.copy(motionMode = mode)
+        write(updated)
+        profile = updated
+        optionsOpen = false
+    }
+
+    fun toggleOptions() {
+        if (draft != null) editorVisible = !editorVisible else optionsOpen = true
     }
 
     fun move(
@@ -245,7 +166,7 @@ private fun GamepadOptions(
 ) {
     Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            Modifier.safeDrawingPadding().widthIn(max = 440.dp).fillMaxWidth(0.90f),
+            Modifier.safeDrawingPadding().widthIn(max = 440.dp).fillMaxWidth(OPTIONS_DIALOG_WIDTH_FRACTION),
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -306,3 +227,192 @@ private fun LayoutMenu(
         }
     }
 }
+
+private const val OPTIONS_DIALOG_WIDTH_FRACTION = 0.9f
+
+@Composable
+private fun GamepadMotion(
+    playing: GamepadPlayState,
+    motionSource: GamepadMotionSource,
+    motionMode: GamepadMotionMode,
+    sensorsActive: Boolean,
+    editing: Boolean,
+    send: (GamepadState) -> Unit,
+) {
+    val onSend by rememberUpdatedState(send)
+    LaunchedEffect(playing, motionSource, motionMode, sensorsActive) {
+        playing.motionReady = false
+        playing.input = playing.controls.motion(null)
+        onSend(playing.input)
+        if (motionMode != GamepadMotionMode.Touch && sensorsActive && !editing) {
+            motionSource.samples(motionMode).collectLatest { angles ->
+                playing.motionReady = angles != null
+                playing.publish(playing.controls.motion(angles), onSend)
+                if (angles != null) {
+                    delay(MOTION_TIMEOUT_MILLIS)
+                    playing.motionReady = false
+                    playing.publish(playing.controls.motion(null), onSend)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GamepadSurface(
+    editor: LayoutEditor,
+    playing: GamepadPlayState,
+    skin: GamepadSkin?,
+    cutouts: List<IntRect>,
+    publish: (GamepadState) -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(skin?.panel ?: MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        GamepadBoard(
+            profile = editor.draft ?: editor.profile,
+            input = playing.input,
+            selection = editor.selected.takeIf { editor.draft != null },
+            modifier = Modifier.fillMaxSize(),
+            cutouts = cutouts,
+            optionsLabel = editor.optionsLabel,
+            actions =
+                GamepadBoardActions(
+                    onOptions = editor::toggleOptions,
+                    onInput = { control, sample -> publish(playing.controls.touch(control, sample)) },
+                    onTouchpadMove = { sample -> publish(playing.controls.touchpad(sample)) },
+                    onTouchpadPress = { pressed -> publish(playing.controls.pressTouchpad(pressed)) },
+                    onSelect = { editor.selected = it },
+                    onMove = editor::move,
+                ),
+        )
+        GamepadEditorOverlay(editor)
+    }
+}
+
+@Composable
+private fun BoxScope.GamepadEditorOverlay(editor: LayoutEditor) {
+    editor.draft?.takeIf { editor.editorVisible }?.let { edited ->
+        ProfileEditor(
+            edited,
+            editor.selected,
+            onSelect = { editor.selected = it },
+            onEdit = { editor.draft = it },
+            cancel = { editor.draft = null },
+            save = { editor.save() },
+            hide = { editor.editorVisible = false },
+            modifier =
+                Modifier
+                    .matchParentSize()
+                    .zIndex(1f)
+                    .safeDrawingPadding()
+                    .padding(8.dp),
+        )
+    }
+}
+
+@Composable
+private fun GamepadLayoutOptions(
+    editor: LayoutEditor,
+    connection: @Composable () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        connection()
+        LayoutMenu(editor.profile.layout) {
+            editor.select(it)
+        }
+    }
+}
+
+@Composable
+private fun GamepadMotionOptions(
+    editor: LayoutEditor,
+    playing: GamepadPlayState,
+    motionSource: GamepadMotionSource,
+    motionMode: GamepadMotionMode,
+    send: (GamepadState) -> Unit,
+) {
+    val modes = motionSource.modes
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MotionMenu(motionMode, modes) { mode ->
+            editor.changeMotion(mode)
+        }
+        if (motionMode != GamepadMotionMode.Touch) {
+            TextButton({
+                playing.motionReady = false
+                playing.publish(playing.controls.motion(null), send)
+                motionSource.recenter(motionMode)
+                editor.optionsOpen = false
+            }) { Text("Recenter") }
+        }
+    }
+}
+
+@Composable
+private fun GamepadOptionsPanel(
+    editor: LayoutEditor,
+    playing: GamepadPlayState,
+    motionSource: GamepadMotionSource,
+    motionMode: GamepadMotionMode,
+    activeSessionId: String?,
+    close: () -> Unit,
+    connection: @Composable () -> Unit,
+    send: (GamepadState) -> Unit,
+) {
+    val status =
+        when {
+            motionMode != GamepadMotionMode.Touch &&
+                !playing.motionReady -> "Waiting for motion · Touch controls available"
+
+            activeSessionId != null -> "Controller connected"
+
+            else -> "Layout preview"
+        }
+    GamepadOptions(status, dismiss = { editor.optionsOpen = false }) {
+        GamepadLayoutOptions(editor, connection)
+        GamepadMotionOptions(editor, playing, motionSource, motionMode, send)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(close) { Text("Exit GameMode") }
+            Spacer(Modifier.weight(1f))
+            Button({
+                editor.draft = editor.profile
+                editor.editorVisible = true
+                editor.optionsOpen = false
+            }) { Text("Edit profile") }
+        }
+    }
+}
+
+private class GamepadPlayState(
+    val controls: GamepadInput,
+) {
+    var input by mutableStateOf(GamepadState())
+    var motionReady by mutableStateOf(false)
+
+    fun publish(
+        next: GamepadState,
+        send: (GamepadState) -> Unit,
+    ) {
+        if (next != input) {
+            input = next
+            send(next)
+        }
+    }
+}
+
+data class GamepadScreenInput(
+    val sessionId: String?,
+    val send: (GamepadState) -> Unit,
+    val motionSource: GamepadMotionSource,
+    val sensorsActive: Boolean,
+    val resetGeneration: Int = 0,
+)

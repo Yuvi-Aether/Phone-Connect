@@ -31,11 +31,12 @@ class GamepadDatagramsTest {
     @Test
     fun aTapBetweenSnapshotsSurvivesAndSuspendingReleasesIt() {
         val neutral = GamepadState().toXboxReport()
-        val tap = GamepadState(
-            buttons = GamepadControl.A.buttonBit,
-            dpad = GamepadDirection.DownRight,
-            rightTrigger = 1f,
-        )
+        val tap =
+            GamepadState(
+                buttons = GamepadControl.A.buttonBit,
+                dpad = GamepadDirection.DownRight,
+                rightTrigger = 1f,
+            )
         val digitalTap = tap.copy(rightTrigger = 0f).toXboxReport()
         val snapshots = GamepadSnapshots()
         snapshots.update(tap.toXboxReport(), suspendInput = false, now = 0)

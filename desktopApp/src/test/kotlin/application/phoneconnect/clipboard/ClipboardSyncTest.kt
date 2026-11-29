@@ -1,15 +1,15 @@
 package application.phoneconnect.clipboard
 
+import application.phoneconnect.model.AppState
 import application.phoneconnect.model.ConnectionState
 import application.phoneconnect.model.ConnectionStatus
 import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
 import application.phoneconnect.model.TrustedDevice
-import application.phoneconnect.pairing.PairingState
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ClipboardSyncTest {
@@ -17,26 +17,32 @@ class ClipboardSyncTest {
         DeviceIdentity("00000000-0000-0000-0000-000000000001", "PC", DevicePlatform.Windows)
     private val phone =
         DeviceIdentity("00000000-0000-0000-0000-000000000002", "Phone", DevicePlatform.Android)
-    private val secondPhone = DeviceIdentity(
-        "00000000-0000-0000-0000-000000000003", "Second phone", DevicePlatform.Android
-    )
+    private val secondPhone =
+        DeviceIdentity(
+            "00000000-0000-0000-0000-000000000003",
+            "Second phone",
+            DevicePlatform.Android,
+        )
     private val otherPc =
         DeviceIdentity("00000000-0000-0000-0000-000000000004", "Other PC", DevicePlatform.Windows)
 
-    private fun connected(vararg peers: DeviceIdentity) = PairingState(
-        pc,
-        trustedDevices = peers.map { TrustedDevice(it, "test key", null, null, 0) },
-        connections = peers.map { ConnectionState(it.id, ConnectionStatus.Connected) },
-        clipboardPeers = peers.map { it.id }.toSet()
-    )
+    private fun connected(vararg peers: DeviceIdentity) =
+        AppState(
+            pc,
+            trustedDevices = peers.map { TrustedDevice(it, "test key", null, null, 0) },
+            connections = peers.map { ConnectionState(it.id, ConnectionStatus.Connected) },
+            clipboardPeers = peers.map { it.id }.toSet(),
+        )
 
     private class Source : ClipboardChangeSource {
         var value = ClipboardSnapshot(1, "Existing clipboard")
         var busy = false
         var sequenceReads = 0
         var contentReads = 0
+
         override fun sequence(): Long {
-            sequenceReads++; return value.sequence
+            sequenceReads++
+            return value.sequence
         }
 
         override fun snapshot(): ClipboardSnapshot {
@@ -45,7 +51,10 @@ class ClipboardSyncTest {
             return value
         }
 
-        fun copy(text: String?, own: Boolean = false) {
+        fun copy(
+            text: String?,
+            own: Boolean = false,
+        ) {
             value = ClipboardSnapshot(value.sequence + 1, text, own)
         }
     }
@@ -59,9 +68,11 @@ class ClipboardSyncTest {
         val state = connected(phone)
         pump.poll(state)
         assertEquals(
-            0, source.contentReads, "Connecting must not read or send an existing clipboard"
+            0,
+            source.contentReads,
+            "Connecting must not read or send an existing clipboard",
         )
-        val text = "  Copy 世界 👋\r\nLine two\t "
+        val text = "  Copy World 👋\r\nLine two\t "
         source.copy(text)
         pump.poll(state)
         pump.poll(state)
@@ -72,7 +83,7 @@ class ClipboardSyncTest {
         assertEquals(
             listOf(phone.id to text, phone.id to text),
             sent,
-            "A new copy of the same text is a new action"
+            "A new copy of the same text is a new action",
         )
     }
 
@@ -109,10 +120,12 @@ class ClipboardSyncTest {
         val source = Source()
         val sent = mutableListOf<String>()
         var accept = false
-        val pump = ClipboardSyncPump(
-            source,
-            { _, text -> if (accept) sent.add(text) else false },
-            { error(it) })
+        val pump =
+            ClipboardSyncPump(
+                source,
+                { _, text -> if (accept) sent.add(text) else false },
+                { error(it) },
+            )
         val state = connected(phone)
         pump.poll(state)
         source.copy("Older")
@@ -148,7 +161,7 @@ class ClipboardSyncTest {
         assertEquals(
             listOf("Received from phone"),
             sent,
-            "Copying that text in another app should sync normally"
+            "Copying that text in another app should sync normally",
         )
     }
 
@@ -158,11 +171,16 @@ class ClipboardSyncTest {
         val sent = mutableListOf<Pair<String, String>>()
         val pump =
             ClipboardSyncPump(source, { peer, text -> sent.add(peer to text) }, { error(it) })
-        val state = connected(phone, secondPhone, otherPc).copy(
-            clipboardPeers = setOf(
-                phone.id, secondPhone.id, otherPc.id, "untrusted"
+        val state =
+            connected(phone, secondPhone, otherPc).copy(
+                clipboardPeers =
+                    setOf(
+                        phone.id,
+                        secondPhone.id,
+                        otherPc.id,
+                        "untrusted",
+                    ),
             )
-        )
         pump.poll(state)
         source.copy("For connected phones")
         pump.poll(state.copy(clipboardSending = setOf(secondPhone.id)))
@@ -176,8 +194,9 @@ class ClipboardSyncTest {
             listOf(
                 phone.id to "For connected phones",
                 secondPhone.id to "For connected phones",
-                phone.id to "For original phone only"
-            ), sent
+                phone.id to "For original phone only",
+            ),
+            sent,
         )
         source.copy("Drop on disconnect")
         pump.poll(state.copy(clipboardSending = setOf(phone.id, secondPhone.id)))
@@ -215,7 +234,9 @@ class ClipboardSyncTest {
         val state = connected(phone)
         pump.poll(state)
         for (text in listOf(
-            "x".repeat(MAX_CLIPBOARD_BYTES + 1), "世".repeat(MAX_CLIPBOARD_BYTES / 3 + 1), "\uD800"
+            "x".repeat(MAX_CLIPBOARD_BYTES + 1),
+            "世".repeat(MAX_CLIPBOARD_BYTES / 3 + 1),
+            "\uD800",
         )) {
             source.copy(text)
             pump.poll(state)
@@ -231,11 +252,12 @@ class ClipboardSyncTest {
     @Test
     fun cancellationWhileReadingIsNotSuppressed() {
         var sequence = 1L
-        val source = object : ClipboardChangeSource {
-            override fun sequence(): Long = sequence
-            override fun snapshot(): ClipboardSnapshot =
-                throw kotlinx.coroutines.CancellationException("Stopped")
-        }
+        val source =
+            object : ClipboardChangeSource {
+                override fun sequence(): Long = sequence
+
+                override fun snapshot(): ClipboardSnapshot = throw kotlinx.coroutines.CancellationException("Stopped")
+            }
         val pump = ClipboardSyncPump(source, { _, _ -> error("Must not send") }, { error(it) })
         pump.poll(connected(phone))
         sequence++
@@ -244,12 +266,14 @@ class ClipboardSyncTest {
 
     @Test
     fun windowsNativeCounterAndOwnershipAreAvailableWithoutReadingContent() {
-        if (com.sun.jna.Platform.isWindows()) {
+        if (com.sun.jna.Platform
+                .isWindows()
+        ) {
             val source = WindowsClipboardSource()
             assertTrue(source.sequence() >= 0)
             assertFalse(
                 source.isOwnedByPhoneConnect(),
-                "This test process has never written to the clipboard"
+                "This test process has never written to the clipboard",
             )
         }
     }

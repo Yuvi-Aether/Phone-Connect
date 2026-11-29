@@ -1,39 +1,48 @@
 package application.phoneconnect.control
 
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 class KeyboardRepeatTest {
     @Test
-    fun aShortPressDoesNotStartAutomaticDeletion() = runBlocking {
-        var repeats = 0
-        val hold = launch(start = CoroutineStart.UNDISPATCHED) { repeatBackspace { repeats++ } }
-        assertEquals(0, repeats)
-        hold.cancelAndJoin()
-        delay(450)
-        assertEquals(0, repeats)
-    }
+    fun aShortPressDoesNotStartAutomaticDeletion() =
+        runBlocking {
+            var repeats = 0
+            val hold = launch(start = CoroutineStart.UNDISPATCHED) { repeatBackspace { repeats++ } }
+            assertEquals(0, repeats)
+            hold.cancelAndJoin()
+            delay(450)
+            assertEquals(0, repeats)
+        }
 
     @Test
-    fun holdingRepeatsAndReleaseOrDisposalCancelsFurtherDeletion() = runBlocking {
-        val deletes = Channel<Unit>(Channel.UNLIMITED)
-        val hold = launch { repeatBackspace { deletes.trySend(Unit) } }
-        try {
-            withTimeout(5000) { repeat(3) { deletes.receive() } }
-        } finally {
-            hold.cancelAndJoin()
+    fun holdingRepeatsAndReleaseOrDisposalCancelsFurtherDeletion() =
+        runBlocking {
+            val deletes = Channel<Unit>(Channel.UNLIMITED)
+            var repeats = 0
+            val hold =
+                launch {
+                    repeatBackspace {
+                        repeats++
+                        deletes.trySend(Unit)
+                    }
+                }
+            try {
+                withTimeout(5000) { repeat(3) { deletes.receive() } }
+            } finally {
+                withContext(NonCancellable) { hold.cancelAndJoin() }
+            }
+            val repeatsAtRelease = repeats
+            delay(160)
+            assertEquals(repeatsAtRelease, repeats)
         }
-        while (deletes.tryReceive().isSuccess) {
-        }
-        assertNull(withTimeoutOrNull(160) { deletes.receive() })
-    }
 }

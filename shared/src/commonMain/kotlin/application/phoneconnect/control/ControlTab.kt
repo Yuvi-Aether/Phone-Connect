@@ -14,22 +14,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import application.phoneconnect.model.ConnectionStatus
-import application.phoneconnect.pairing.PairingState
+import application.phoneconnect.devices.connectedDevices
+import application.phoneconnect.model.AppState
+import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.pairing.PhoneConnectController
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 fun ControlTab(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
 ) {
-    val connected =
-        state.connections
-            .filter { it.status == ConnectionStatus.Connected }
-            .map { it.deviceId }
-            .toSet()
-    val peers = state.trustedDevices.filter { it.identity.id in connected }
+    val peers = state.connectedDevices()
     Text(
         "Control",
         style = MaterialTheme.typography.headlineSmall,
@@ -54,37 +49,7 @@ fun ControlTab(
                 Text("PC touchpad and keyboard", style = MaterialTheme.typography.titleMedium)
                 when (control?.phase) {
                     RemotePhase.AwaitingConsent -> {
-                        Text("Allow ${peer.identity.name} to move the pointer, click, scroll, and type on this PC?")
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Button({
-                                controller.approveRemote(
-                                    peer.identity.id,
-                                    RemoteFeature.Control,
-                                    true,
-                                )
-                            }) { Text("Allow once") }
-                            OutlinedButton({
-                                controller.setAlwaysAllowControl(peer.identity.id, true)
-                                controller.approveRemote(
-                                    peer.identity.id,
-                                    RemoteFeature.Control,
-                                    true,
-                                )
-                            }) { Text("Always allow") }
-                            OutlinedButton({
-                                controller.approveRemote(
-                                    peer.identity.id,
-                                    RemoteFeature.Control,
-                                    false,
-                                )
-                            }) { Text("Decline") }
-                        }
-                        Text(
-                            "Always allow skips future PC control approvals for this paired phone. Turn it off in Settings.",
-                        )
+                        ControlConsent(peer.identity, controller)
                     }
 
                     RemotePhase.Active -> {
@@ -104,4 +69,44 @@ fun ControlTab(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ControlConsent(
+    peer: DeviceIdentity,
+    controller: PhoneConnectController,
+) {
+    Text("Allow ${peer.name} to move the pointer, click, scroll, and type on this PC?")
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Button({
+            controller.approveRemote(
+                peer.id,
+                RemoteFeature.Control,
+                true,
+            )
+        }) { Text("Allow once") }
+        OutlinedButton({
+            controller.setAlwaysAllowControl(peer.id, true)
+            controller.approveRemote(
+                peer.id,
+                RemoteFeature.Control,
+                true,
+            )
+        }) { Text("Always allow") }
+        OutlinedButton({
+            controller.approveRemote(
+                peer.id,
+                RemoteFeature.Control,
+                false,
+            )
+        }) { Text("Decline") }
+    }
+    Text(
+        "Always allow skips future PC control approvals for this paired phone. " +
+            "Turn it off in Settings.",
+    )
 }

@@ -16,14 +16,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import application.phoneconnect.model.AppState
+import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
-import application.phoneconnect.pairing.PairingState
 import application.phoneconnect.pairing.PhoneConnectController
 import application.phoneconnect.pairing.ThemePreference
 
 @Composable
 internal fun SettingsTab(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     name: String,
     onNameChange: (String) -> Unit,
@@ -42,7 +43,7 @@ internal fun SettingsTab(
     Text("Device name", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
     OutlinedTextField(
         name,
-        { onNameChange(it.take(64)) },
+        { onNameChange(it.take(DeviceIdentity.MAX_NAME_LENGTH)) },
         label = { Text("Device name") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
@@ -58,7 +59,7 @@ internal fun SettingsTab(
 
 @Composable
 private fun ClipboardSettings(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
 ) {
     Text(
@@ -83,7 +84,8 @@ private fun ClipboardSettings(
         if (state.device.platform ==
             DevicePlatform.Android
         ) {
-            "While connected, text is ready to paste in other apps. A connection notification keeps receiving active in the background."
+            "While connected, text is ready to paste in other apps. " +
+                "A connection notification keeps receiving active in the background."
         } else {
             "While connected, text is ready to paste in other apps. Keep Phone Connect running or minimized."
         },

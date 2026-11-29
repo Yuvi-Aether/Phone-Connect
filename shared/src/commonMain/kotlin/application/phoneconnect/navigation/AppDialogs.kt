@@ -1,7 +1,7 @@
 package application.phoneconnect.navigation
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -12,12 +12,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import application.phoneconnect.files.IncomingFile
 import application.phoneconnect.files.formatTransferBytes
-import application.phoneconnect.pairing.PairingState
+import application.phoneconnect.model.AppState
+import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.pairing.PhoneConnectController
 
 @Composable
 internal fun AppDialogs(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     ensureLocalNetworkAccess: (() -> Unit) -> Unit,
 ) {
@@ -30,7 +31,8 @@ internal fun AppDialogs(
             title = { Text("Pair with ${pc.name} again") },
             text = {
                 Text(
-                    "This PC no longer trusts this phone. On Windows, select Create pairing code. Then scan the QR or enter the short code here.",
+                    "This PC no longer trusts this phone. On Windows, select Create pairing code. " +
+                        "Then scan the QR or enter the short code here.",
                 )
             },
             confirmButton = { TextButton(controller::dismissPairAgain) { Text("OK") } },
@@ -42,11 +44,14 @@ internal fun AppDialogs(
             title = { Text("Pair with ${offer.device.name}?") },
             text = {
                 Text(
-                    "Windows PC · ${offer.endpoint.host}\nDevice ${offer.device.id.take(8)}\n" + "Identity ${
-                        offer.certificateFingerprint.take(
-                            12,
-                        )
-                    }\nOnly confirm a PC you recognize.",
+                    "Windows PC · ${offer.endpoint.host}\nDevice ${offer.device.id.take(
+                        DeviceIdentity.DISPLAY_ID_LENGTH,
+                    )}\n" +
+                        "Identity ${
+                            offer.certificateFingerprint.take(
+                                FINGERPRINT_DISPLAY_LENGTH,
+                            )
+                        }\nOnly confirm a PC you recognize.",
                 )
             },
             confirmButton = {
@@ -65,7 +70,9 @@ internal fun AppDialogs(
             title = { Text("Trust ${device.name}?") },
             text = {
                 Text(
-                    "Android phone · ${device.id.take(8)}\nApprove only if you just started pairing on this phone.",
+                    "Android phone · ${device.id.take(
+                        DeviceIdentity.DISPLAY_ID_LENGTH,
+                    )}\nApprove only if you just started pairing on this phone.",
                 )
             },
             confirmButton = { TextButton({ controller.approveIncomingDevice(true) }) { Text("Trust phone") } },
@@ -111,3 +118,5 @@ private fun IncomingFileDialog(
         },
     )
 }
+
+private const val FINGERPRINT_DISPLAY_LENGTH = 12

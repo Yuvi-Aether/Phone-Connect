@@ -27,15 +27,7 @@ internal fun TransferCard(
         } else {
             (transfer.bytesTransferred.toDouble() / transfer.request.sizeBytes * 100).toInt()
         }
-    val status =
-        when (transfer.status) {
-            TransferStatus.Queued -> if (sending) "Waiting for download approval" else "Waiting for your approval"
-            TransferStatus.InProgress -> if (sending) "Sending to $peer" else "Receiving from $peer"
-            TransferStatus.Saving -> if (sending) "Waiting for $peer to save the file…" else "Saving download…"
-            TransferStatus.Completed -> if (sending) "Sent to $peer" else "Downloaded from $peer"
-            TransferStatus.Failed -> transfer.error ?: "Transfer failed"
-            TransferStatus.Cancelled -> transfer.error ?: "Transfer cancelled"
-        }
+    val status = transfer.statusText(sending, peer)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(transfer.request.fileName, style = MaterialTheme.typography.titleMedium)
@@ -67,21 +59,41 @@ internal fun TransferCard(
     }
 }
 
+private fun TransferProgress.statusText(
+    sending: Boolean,
+    peer: String,
+): String =
+    when (status) {
+        TransferStatus.Queued -> if (sending) "Waiting for download approval" else "Waiting for your approval"
+        TransferStatus.InProgress -> if (sending) "Sending to $peer" else "Receiving from $peer"
+        TransferStatus.Saving -> if (sending) "Waiting for $peer to save the file…" else "Saving download…"
+        TransferStatus.Completed -> if (sending) "Sent to $peer" else "Downloaded from $peer"
+        TransferStatus.Failed -> error ?: "Transfer failed"
+        TransferStatus.Cancelled -> error ?: "Transfer cancelled"
+    }
+
 internal fun formatTransferBytes(bytes: Long): String {
-    if (bytes < 1000) return "$bytes B"
+    if (bytes < BYTES_PER_KILOBYTE) return "$bytes B"
     val (divisor, unit) =
         when {
-            bytes < 1_000_000 -> 1_000L to "KB"
-            bytes < 1_000_000_000 -> 1_000_000L to "MB"
-            else -> 1_000_000_000L to "GB"
+            bytes < BYTES_PER_MEGABYTE -> BYTES_PER_KILOBYTE to "KB"
+            bytes < BYTES_PER_GIGABYTE -> BYTES_PER_MEGABYTE to "MB"
+            else -> BYTES_PER_GIGABYTE to "GB"
         }
-    val tenths = (bytes.toDouble() * 10 / divisor).roundToLong()
-    return "${tenths / 10}.${tenths % 10} $unit"
+    val tenths = (bytes.toDouble() * DECIMAL_TENTHS / divisor).roundToLong()
+    return "${tenths / DECIMAL_TENTHS}.${tenths % DECIMAL_TENTHS} $unit"
 }
 
 private fun formatTransferTime(seconds: Long): String =
     when {
-        seconds < 60 -> "${seconds}s"
-        seconds < 3600 -> "${seconds / 60}m ${seconds % 60}s"
-        else -> "${seconds / 3600}h ${seconds % 3600 / 60}m"
+        seconds < SECONDS_PER_MINUTE -> "${seconds}s"
+        seconds < SECONDS_PER_HOUR -> "${seconds / SECONDS_PER_MINUTE}m ${seconds % SECONDS_PER_MINUTE}s"
+        else -> "${seconds / SECONDS_PER_HOUR}h ${seconds % SECONDS_PER_HOUR / SECONDS_PER_MINUTE}m"
     }
+
+private const val BYTES_PER_KILOBYTE = 1000L
+private const val BYTES_PER_MEGABYTE = 1000000L
+private const val BYTES_PER_GIGABYTE = 1000000000L
+private const val DECIMAL_TENTHS = 10
+private const val SECONDS_PER_MINUTE = 60
+private const val SECONDS_PER_HOUR = 3600

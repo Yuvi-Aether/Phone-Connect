@@ -14,6 +14,7 @@ class MotionCalibrationTest {
     fun clockwiseAndCounterclockwiseAreConsistentInBothLandscapeRotations() {
         for ((rotation, naturalAngle) in listOf(Surface.ROTATION_90 to -90f, Surface.ROTATION_270 to 90f)) {
             val calibration = MotionCalibration()
+
             fun steer(offset: Float): Float {
                 val axes = clockwise(naturalAngle + offset)
                 remapToScreen(axes, rotation)
@@ -29,6 +30,7 @@ class MotionCalibrationTest {
     @Test
     fun aimingUsesRelativeYawAndPitchAndIgnoresSteering() {
         val calibration = MotionCalibration()
+
         fun aim(axes: FloatArray) = assertNotNull(calibration.orientation(axes, GamepadMotionMode.Aiming))
         val (sine, cosine) = sinCos(30f)
         assertEquals(0f, aim(clockwise(0f)).horizontal, absoluteTolerance = 0.001f)

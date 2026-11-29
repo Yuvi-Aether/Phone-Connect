@@ -53,7 +53,13 @@ internal object GamepadDriver {
             }
         if (!Shell32.INSTANCE.ShellExecuteEx(setup)) {
             val code = Native.getLastError()
-            return if (code == WinError.ERROR_CANCELLED) "GameMode setup cancelled." else "Setup could not start ($code)."
+            return if (code ==
+                WinError.ERROR_CANCELLED
+            ) {
+                "GameMode setup cancelled."
+            } else {
+                "Setup could not start ($code)."
+            }
         }
         val process = checkNotNull(setup.hProcess)
         val exit = IntByReference()
@@ -71,8 +77,13 @@ internal object GamepadDriver {
                 if (WindowsGamepad.driverReady()) null else "Restart Windows to finish GameMode setup."
             }
 
-            WinError.ERROR_SUCCESS_REBOOT_REQUIRED -> "Restart Windows to finish GameMode setup."
-            else -> "GameMode setup could not finish (Windows code $code)."
+            WinError.ERROR_SUCCESS_REBOOT_REQUIRED -> {
+                "Restart Windows to finish GameMode setup."
+            }
+
+            else -> {
+                "GameMode setup could not finish (Windows code $code)."
+            }
         }
     }
 }

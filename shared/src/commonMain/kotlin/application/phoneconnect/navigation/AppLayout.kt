@@ -30,8 +30,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import application.phoneconnect.model.AppState
 import application.phoneconnect.model.ConnectionStatus
-import application.phoneconnect.pairing.PairingState
 import application.phoneconnect.pairing.ThemePreference
 
 private const val TAB_TRANSITION_MILLIS = 220
@@ -44,7 +44,7 @@ internal val buttonFeedback =
 
 @Composable
 internal fun AppLayout(
-    state: PairingState,
+    state: AppState,
     tab: AppTab,
     onTabChange: (AppTab) -> Unit,
     content: @Composable (AppTab) -> Unit,
@@ -87,7 +87,7 @@ private fun AnimatedContentTransitionScope<AppTab>.tabSlide(): ContentTransform 
 
 @Composable
 private fun AppPage(
-    state: PairingState,
+    state: AppState,
     tab: AppTab,
     content: @Composable (AppTab) -> Unit,
 ) {
@@ -109,7 +109,7 @@ private fun AppPage(
 
 @Composable
 private fun AppTopBar(
-    state: PairingState,
+    state: AppState,
     tab: AppTab,
     onTabChange: (AppTab) -> Unit,
     compact: Boolean,
@@ -119,7 +119,7 @@ private fun AppTopBar(
 }
 
 @Composable
-private fun AppHeader(state: PairingState) {
+private fun AppHeader(state: AppState) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -171,7 +171,7 @@ internal fun AppTheme(
 
 @Composable
 internal fun rememberAppScrollState(
-    state: PairingState,
+    state: AppState,
     tab: AppTab,
 ): ScrollState {
     val scrollState = rememberScrollState()

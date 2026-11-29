@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -34,6 +35,7 @@ internal fun playTouchpad(
     val press by rememberUpdatedState(onPress)
     val scope = rememberCoroutineScope()
     val tapLock = remember { Mutex() }
+
     fun tap(): Boolean {
         scope.launch {
             tapLock.withLock {
@@ -57,28 +59,38 @@ internal fun playTouchpad(
             onClick("Press View", action = ::tap)
         }.pointerInput(Unit) {
             awaitEachGesture {
-                val down = awaitFirstDown()
-                down.consume()
-                val travel = (size.height * TOUCHPAD_TRAVEL).coerceAtLeast(1f)
-                var dragging = false
-                var tapped = false
-                try {
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.isConsumed) break
-                        val delta = change.position - down.position
-                        if (delta.getDistance() > viewConfiguration.touchSlop) dragging = true
-                        change.consume()
-                        if (!change.pressed) {
-                            tapped = !dragging && change.uptimeMillis - down.uptimeMillis <= TOUCHPAD_TAP_LIMIT_MILLIS
-                            break
-                        }
-                        if (dragging) move(GamepadStick(delta.x / travel, delta.y / travel))
-                    }
-                } finally {
-                    if (dragging) move(null)
-                }
-                if (tapped) tap()
+                playTouchpadGesture({ move(it) }, ::tap)
             }
         }
+}
+
+private suspend fun AwaitPointerEventScope.playTouchpadGesture(
+    move: (GamepadStick?) -> Unit,
+    tap: () -> Boolean,
+) {
+    val down = awaitFirstDown()
+    down.consume()
+    val travel = (size.height * TOUCHPAD_TRAVEL).coerceAtLeast(1f)
+    var dragging = false
+    var tapped = false
+    try {
+        var pressed: Boolean
+        do {
+            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }?.takeUnless { it.isConsumed }
+            pressed = change?.pressed == true
+            if (change != null) {
+                val delta = change.position - down.position
+                if (delta.getDistance() > viewConfiguration.touchSlop) dragging = true
+                change.consume()
+                if (!pressed) {
+                    tapped = !dragging && change.uptimeMillis - down.uptimeMillis <= TOUCHPAD_TAP_LIMIT_MILLIS
+                } else if (dragging) {
+                    move(GamepadStick(delta.x / travel, delta.y / travel))
+                }
+            }
+        } while (pressed)
+    } finally {
+        if (dragging) move(null)
+    }
+    if (tapped) tap()
 }

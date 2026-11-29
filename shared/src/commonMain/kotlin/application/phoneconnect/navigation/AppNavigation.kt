@@ -14,6 +14,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
@@ -103,4 +106,19 @@ private fun NavigationRow(
             )
         }
     }
+}
+
+internal class AppNavigator {
+    var tab by mutableStateOf(AppTab.Home)
+        private set
+    private var controlPreviousTab = AppTab.Home
+
+    fun navigate(target: AppTab) {
+        if (target != tab) {
+            if (target == AppTab.Control) controlPreviousTab = tab
+            tab = target
+        }
+    }
+
+    fun leaveControl() = navigate(controlPreviousTab)
 }

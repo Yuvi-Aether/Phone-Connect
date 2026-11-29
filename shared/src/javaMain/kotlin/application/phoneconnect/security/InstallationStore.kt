@@ -14,21 +14,25 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.util.Locale
 import java.util.Properties
 import java.util.UUID
 import kotlin.io.encoding.Base64
 
-internal fun ByteArray.hex(): String = joinToString("") { "%02x".format(it.toInt() and 255) }
-internal fun fingerprint(bytes: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).hex()
+internal fun ByteArray.hex(): String = joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and BYTE_MASK) }
 
-internal fun randomToken(): String = ByteArray(32).also(SecureRandom()::nextBytes).hex()
+internal fun fingerprint(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
+
+internal fun randomToken(): String = ByteArray(TOKEN_BYTES).also(SecureRandom()::nextBytes).hex()
+
 internal fun publicKey(encoded: String) =
     KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(Base64.Default.decode(encoded)))
 
 /** Stored in Android's private files directory or an owner-only desktop directory. */
 class InstallationStore(
-    val directory: File, private val platform: DevicePlatform, defaultName: String
+    val directory: File,
+    private val platform: DevicePlatform,
+    defaultName: String,
 ) {
     private val identityProperties: Properties
     private val preferences: Properties
@@ -43,25 +47,28 @@ class InstallationStore(
                 KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
             identityProperties.setProperty("id", UUID.randomUUID().toString())
             identityProperties.setProperty(
-                "public", Base64.Default.encode(generated.public.encoded)
+                "public",
+                Base64.Default.encode(generated.public.encoded),
             )
             identityProperties.setProperty(
-                "private", Base64.Default.encode(generated.private.encoded)
+                "private",
+                Base64.Default.encode(generated.private.encoded),
             )
             write("identity.properties", identityProperties)
         }
         id = identityProperties.getProperty("id") ?: error("Device identity is damaged")
-        keys = KeyPair(
-            publicKey(identityProperties.getProperty("public")),
-            KeyFactory.getInstance("RSA").generatePrivate(
-                PKCS8EncodedKeySpec(
-                    Base64.Default.decode(identityProperties.getProperty("private"))
-                )
+        keys =
+            KeyPair(
+                publicKey(identityProperties.getProperty("public")),
+                KeyFactory.getInstance("RSA").generatePrivate(
+                    PKCS8EncodedKeySpec(
+                        Base64.Default.decode(identityProperties.getProperty("private")),
+                    ),
+                ),
             )
-        )
         preferences = read("preferences.properties")
         if (!preferences.containsKey("name")) {
-            preferences.setProperty("name", defaultName.take(64).ifBlank { platform.name })
+            preferences.setProperty("name", defaultName.take(DeviceIdentity.MAX_NAME_LENGTH).ifBlank { platform.name })
             write("preferences.properties", preferences)
         }
         identity() // Validate saved data; never silently replace a damaged identity.
@@ -77,9 +84,8 @@ class InstallationStore(
         write("preferences.properties", preferences)
     }
 
-    @Synchronized
-    fun theme(): ThemePreference =
-        ThemePreference.valueOf(preferences.getProperty("theme", "System"))
+    val theme: ThemePreference
+        @Synchronized get() = ThemePreference.valueOf(preferences.getProperty("theme", "System"))
 
     @Synchronized
     fun setTheme(theme: ThemePreference) {
@@ -87,9 +93,8 @@ class InstallationStore(
         write("preferences.properties", preferences)
     }
 
-    @Synchronized
-    fun autoCopyClipboard(): Boolean =
-        preferences.getProperty("autoCopyClipboard", "true").toBoolean()
+    val autoCopyClipboard: Boolean
+        @Synchronized get() = preferences.getProperty("autoCopyClipboard", "true").toBoolean()
 
     @Synchronized
     fun setAutoCopyClipboard(enabled: Boolean) {
@@ -97,9 +102,8 @@ class InstallationStore(
         write("preferences.properties", preferences)
     }
 
-    @Synchronized
-    fun syncClipboardToPhone(): Boolean =
-        preferences.getProperty("syncClipboardToPhone", "true").toBoolean()
+    val syncClipboardToPhone: Boolean
+        @Synchronized get() = preferences.getProperty("syncClipboardToPhone", "true").toBoolean()
 
     @Synchronized
     fun setSyncClipboardToPhone(enabled: Boolean) {
@@ -111,8 +115,7 @@ class InstallationStore(
     fun trustedDevices(): List<TrustedDevice> {
         val data = read("trusted.properties")
         return data.getProperty("ids", "").split(',').filter(String::isNotEmpty).map { id ->
-            fun field(name: String): String =
-                data.getProperty("$id.$name") ?: error("Trusted device data is damaged")
+            fun field(name: String): String = data.getProperty("$id.$name") ?: error("Trusted device data is damaged")
             TrustedDevice(
                 DeviceIdentity(id, field("name"), DevicePlatform.valueOf(field("platform"))),
                 field("key"),
@@ -130,14 +133,16 @@ class InstallationStore(
         writeTrust(trustedDevices().filterNot { it.identity.id == device.identity.id } + device)
 
     @Synchronized
-    fun removeTrust(deviceId: String) =
-        writeTrust(trustedDevices().filterNot { it.identity.id == deviceId })
+    fun removeTrust(deviceId: String) = writeTrust(trustedDevices().filterNot { it.identity.id == deviceId })
 
     private fun writeTrust(devices: List<TrustedDevice>) {
         val data = Properties()
         data.setProperty("ids", devices.joinToString(",") { it.identity.id })
         devices.forEach { device ->
-            fun field(name: String, value: String) {
+            fun field(
+                name: String,
+                value: String,
+            ) {
                 data.setProperty("${device.identity.id}.$name", value)
             }
             field("name", device.identity.name)
@@ -162,7 +167,10 @@ class InstallationStore(
         return Properties().apply { if (file.exists()) file.inputStream().use(::load) }
     }
 
-    private fun write(name: String, data: Properties) {
+    private fun write(
+        name: String,
+        data: Properties,
+    ) {
         val target = File(directory, name)
         val temporary = File(directory, "$name.tmp")
         val backup = File(directory, "$name.bak")
@@ -179,3 +187,6 @@ class InstallationStore(
         backup.delete()
     }
 }
+
+private const val BYTE_MASK = 0xff
+private const val TOKEN_BYTES = 32

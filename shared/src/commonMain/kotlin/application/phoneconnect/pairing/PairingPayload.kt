@@ -41,7 +41,9 @@ data class PairingPayload(
             raw: String,
             nowEpochMillis: Long,
         ): PairingPayload {
-            require(raw.length <= 2048 && raw.startsWith("phoneconnect://pair?")) { "Not a Phone Connect pairing code" }
+            require(raw.length <= MAX_PAIRING_PAYLOAD_LENGTH && raw.startsWith("phoneconnect://pair?")) {
+                "Not a Phone Connect pairing code"
+            }
             val entries =
                 raw.substringAfter('?').split('&').map {
                     require('=' in it) { "Malformed pairing code" }
@@ -68,3 +70,5 @@ data class PairingPayload(
         }
     }
 }
+
+private const val MAX_PAIRING_PAYLOAD_LENGTH = 2048

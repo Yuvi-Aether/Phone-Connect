@@ -8,8 +8,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,24 +59,20 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import application.phoneconnect.model.ConnectionStatus
-import application.phoneconnect.pairing.PairingState
+import application.phoneconnect.devices.connectedDevices
+import application.phoneconnect.model.AppState
+import application.phoneconnect.model.TrustedDevice
 import application.phoneconnect.pairing.PhoneConnectController
 import kotlinx.coroutines.delay
 
 @Composable
 fun ControlScreen(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     onBack: () -> Unit,
     onOpenScreen: () -> Unit,
 ) {
-    val connected =
-        state.connections
-            .filter { it.status == ConnectionStatus.Connected }
-            .map { it.deviceId }
-            .toSet()
-    val peers = state.trustedDevices.filter { it.identity.id in connected }
+    val peers = state.connectedDevices()
     var selectedPeer by remember { mutableStateOf<String?>(null) }
     val peer = peers.find { it.identity.id == selectedPeer } ?: peers.firstOrNull()
     val control =
@@ -94,6 +92,197 @@ fun ControlScreen(
         peer?.identity?.id,
         control?.id,
     ) { onDispose { send(RemoteInput(InputKind.DragEnd)) } }
+    ControlLayout(
+        header = { ControlHeader(peer, active, controller, onBack) },
+        modes = { ControlModeSwitches(state, onOpenScreen) },
+        peers = { ControlPeerChoice(peers, peer) { selectedPeer = it } },
+    ) { scroll ->
+        key(peer?.identity?.id, control?.id) {
+            ControlTouchpad(active, dragging, scroll, ::send) {
+                ControlPrompt(peer, state, control, controller)
+            }
+            ControlButtons(active, dragging, { dragging = it }, text, { value ->
+                text = editControlText(text, value, ::send)
+            }, { text = TextFieldValue() }, ::send)
+        }
+    }
+}
+
+@Composable
+private fun ControlHeader(
+    peer: TrustedDevice?,
+    active: Boolean,
+    controller: PhoneConnectController,
+    onBack: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onBack, Modifier.semantics { contentDescription = "Back to previous tab" }) {
+            Text(
+                "←",
+                fontSize = 28.sp,
+            )
+        }
+        Text(
+            peer?.identity?.name ?: "Control",
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Box(
+            Modifier
+                .size(10.dp)
+                .background(
+                    if (peer != null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
+                    CircleShape,
+                ).semantics {
+                    contentDescription = if (peer != null) "Connected" else "Disconnected"
+                },
+        )
+        if (active && peer != null) {
+            TextButton(
+                {
+                    controller.stopRemote(
+                        peer.identity.id,
+                        RemoteFeature.Control,
+                    )
+                },
+                Modifier.semantics { contentDescription = "Stop PC control" },
+            ) { Text("Stop") }
+        }
+    }
+}
+
+@Composable
+private fun ControlModeSwitches(
+    state: AppState,
+    onOpenScreen: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(true, {}, { Text("Touchpad") }, Modifier.weight(1f))
+        val pending =
+            state.remoteSessions.count {
+                it.feature == RemoteFeature.Screen &&
+                    it.phase == RemotePhase.AwaitingConsent
+            }
+        FilterChip(
+            false,
+            onOpenScreen,
+            { Text(if (pending == 0) "Screen" else "Screen ($pending)") },
+            Modifier.weight(1f),
+        )
+    }
+    state.message?.let {
+        Text(
+            it,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ControlPeerChoice(
+    peers: List<TrustedDevice>,
+    peer: TrustedDevice?,
+    onSelect: (String) -> Unit,
+) {
+    if (peers.size > 1) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            peers.forEach { candidate ->
+                FilterChip(
+                    candidate == peer,
+                    { onSelect(candidate.identity.id) },
+                    { Text(candidate.identity.name) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.ControlPrompt(
+    peer: TrustedDevice?,
+    state: AppState,
+    control: RemoteSessionState?,
+    controller: PhoneConnectController,
+) {
+    Column(
+        Modifier.align(Alignment.Center).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        when {
+            peer == null -> {
+                Text(
+                    "Connect a trusted PC from Devices to start.",
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+
+            peer.identity.id !in state.remotePeers -> {
+                Text(
+                    "Update both apps and reconnect to use Control.",
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+
+            control?.phase == RemotePhase.Requesting -> {
+                Text(
+                    "Waiting for approval in the PC’s Control tab.",
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                OutlinedButton({
+                    controller.stopRemote(
+                        peer.identity.id,
+                        RemoteFeature.Control,
+                    )
+                }) { Text("Cancel request") }
+            }
+
+            else -> {
+                Button({
+                    controller.requestRemote(
+                        peer.identity.id,
+                        RemoteFeature.Control,
+                    )
+                }) { Text("Request PC control") }
+            }
+        }
+    }
+}
+
+private fun editControlText(
+    previous: TextFieldValue,
+    value: TextFieldValue,
+    send: (RemoteInput) -> Unit,
+): TextFieldValue {
+    val next = value.text.take(MAX_REMOTE_TEXT_LENGTH).replace("\u0000", "")
+    keyboardEdit(previous.text, next)?.let(send)
+    return if (next.length == MAX_REMOTE_TEXT_LENGTH && value.composition == null) {
+        TextFieldValue()
+    } else {
+        value.copy(text = next, selection = TextRange(next.length))
+    }
+}
+
+@Composable
+private fun ControlLayout(
+    header: @Composable () -> Unit,
+    modes: @Composable () -> Unit,
+    peers: @Composable () -> Unit,
+    controls: @Composable ColumnScope.(Boolean) -> Unit,
+) {
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -114,352 +303,26 @@ fun ControlScreen(
             },
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onBack, Modifier.semantics { contentDescription = "Back to previous tab" }) {
-                    Text(
-                        "←",
-                        fontSize = 28.sp,
-                    )
-                }
-                Text(
-                    peer?.identity?.name ?: "Control",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Box(
-                    Modifier
-                        .size(10.dp)
-                        .background(
-                            if (peer != null) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outline
-                            },
-                            CircleShape,
-                        ).semantics {
-                            contentDescription = if (peer != null) "Connected" else "Disconnected"
-                        },
-                )
-                if (active) {
-                    TextButton(
-                        {
-                            controller.stopRemote(
-                                peer!!.identity.id,
-                                RemoteFeature.Control,
-                            )
-                        },
-                        Modifier.semantics { contentDescription = "Stop PC control" },
-                    ) { Text("Stop") }
-                }
-            }
-            if (!compact) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(true, {}, { Text("Touchpad") }, Modifier.weight(1f))
-                    val pending =
-                        state.remoteSessions.count {
-                            it.feature == RemoteFeature.Screen &&
-                                it.phase == RemotePhase.AwaitingConsent
-                        }
-                    FilterChip(
-                        false,
-                        onOpenScreen,
-                        { Text(if (pending == 0) "Screen" else "Screen ($pending)") },
-                        Modifier.weight(1f),
-                    )
-                }
-                state.message?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (peers.size > 1) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    peers.forEach { candidate ->
-                        FilterChip(
-                            candidate == peer,
-                            { selectedPeer = candidate.identity.id },
-                            { Text(candidate.identity.name) },
-                        )
-                    }
-                }
-            }
-            key(peer?.identity?.id, control?.id) {
-                Box(
-                    if (scroll) {
-                        Modifier.fillMaxWidth().height(160.dp)
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    },
-                ) {
-                    Touchpad(active, dragging, ::send, Modifier.fillMaxSize())
-                    if (!active) {
-                        Column(
-                            Modifier.align(Alignment.Center).padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            when {
-                                peer == null -> {
-                                    Text(
-                                        "Connect a trusted PC from Devices to start.",
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                }
-
-                                peer.identity.id !in state.remotePeers -> {
-                                    Text(
-                                        "Update both apps and reconnect to use Control.",
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                }
-
-                                control?.phase == RemotePhase.Requesting -> {
-                                    Text(
-                                        "Waiting for approval in the PC’s Control tab.",
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                    OutlinedButton({
-                                        controller.stopRemote(
-                                            peer.identity.id,
-                                            RemoteFeature.Control,
-                                        )
-                                    }) { Text("Cancel request") }
-                                }
-
-                                else -> {
-                                    Button({
-                                        controller.requestRemote(
-                                            peer.identity.id,
-                                            RemoteFeature.Control,
-                                        )
-                                    }) { Text("Request PC control") }
-                                }
-                            }
-                        }
-                    }
-                }
-                ControlButtons(active, dragging, { dragging = it }, text, { value ->
-                    val next = value.text.take(4096).replace("\u0000", "")
-                    keyboardEdit(text.text, next)?.let(::send)
-                    text =
-                        if (next.length == 4096 && value.composition == null) {
-                            TextFieldValue()
-                        } else {
-                            value.copy(text = next, selection = TextRange(next.length))
-                        }
-                }, { text = TextFieldValue() }, ::send)
-            }
+            header()
+            if (!compact) modes()
+            peers()
+            controls(scroll)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ControlButtons(
-    enabled: Boolean,
+private fun ColumnScope.ControlTouchpad(
+    active: Boolean,
     dragging: Boolean,
-    onDragging: (Boolean) -> Unit,
-    text: TextFieldValue,
-    onText: (TextFieldValue) -> Unit,
-    clearText: () -> Unit,
+    scroll: Boolean,
     send: (RemoteInput) -> Unit,
+    prompt: @Composable BoxScope.() -> Unit,
 ) {
-    var keyboardVisible by remember { mutableStateOf(false) }
-    var moreKeys by remember { mutableStateOf(false) }
-    var modifiers by remember { mutableStateOf(0) }
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    val holdingLeft by rememberUpdatedState(dragging)
-    val setDragging by rememberUpdatedState(onDragging)
-    val onInput by rememberUpdatedState(send)
-    LaunchedEffect(keyboardVisible) {
-        if (keyboardVisible) {
-            focus.requestFocus()
-            keyboard?.show()
-        } else {
-            keyboard?.hide()
-            focusManager.clearFocus()
-        }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        MouseButton.entries.forEach { button ->
-            val press =
-                if (button == MouseButton.Left) {
-                    Modifier.pointerInput(enabled) {
-                        if (!enabled) return@pointerInput
-                        awaitEachGesture {
-                            val down =
-                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            down.consume()
-                            val alreadyHolding = holdingLeft
-                            if (!alreadyHolding) {
-                                setDragging(true)
-                                onInput(RemoteInput(InputKind.DragStart))
-                            }
-                            try {
-                                do {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val pointer = event.changes.find { it.id == down.id }
-                                    pointer?.consume()
-                                } while (pointer?.pressed == true)
-                            } finally {
-                                if (!alreadyHolding) {
-                                    setDragging(false)
-                                    onInput(RemoteInput(InputKind.DragEnd))
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Modifier
-                }
-            OutlinedButton(
-                { send(RemoteInput(InputKind.Click, button.ordinal)) },
-                Modifier.weight(1f).then(press),
-                enabled = enabled,
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-            ) {
-                Text(button.name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            }
-        }
-        Button(
-            { keyboardVisible = !keyboardVisible },
-            Modifier.weight(1.5f),
-            enabled = enabled,
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-        ) {
-            Text(
-                if (keyboardVisible) "Hide keys" else "Keyboard",
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-            )
-        }
-    }
-    if (keyboardVisible) {
-        OutlinedTextField(
-            text,
-            onText,
-            Modifier.fillMaxWidth().focusRequester(focus),
-            label = { Text("Type on PC") },
-            maxLines = 2,
-            trailingIcon = { TextButton(clearText) { Text("Clear") } },
-        )
-    }
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    Box(
+        if (scroll) Modifier.fillMaxWidth().height(160.dp) else Modifier.fillMaxWidth().weight(1f),
     ) {
-        FilterChip(dragging, {
-            onDragging(!dragging)
-            send(RemoteInput(if (!dragging) InputKind.DragStart else InputKind.DragEnd))
-        }, { Text("Drag") }, enabled = enabled)
-        OutlinedButton(
-            { send(RemoteInput(InputKind.Scroll, y = 1)) },
-            Modifier.weight(1f).semantics { contentDescription = "Scroll up" },
-            enabled = enabled,
-            contentPadding = PaddingValues(4.dp),
-        ) { Text("Scroll ↑") }
-        OutlinedButton(
-            { send(RemoteInput(InputKind.Scroll, y = -1)) },
-            Modifier.weight(1f).semantics { contentDescription = "Scroll down" },
-            enabled = enabled,
-            contentPadding = PaddingValues(4.dp),
-        ) { Text("Scroll ↓") }
-        TextButton({
-            keyboardVisible = false
-            moreKeys = true
-        }, enabled = enabled) { Text("More") }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("Ctrl" to 1, "Alt" to 2, "Shift" to 4).forEach { (label, flag) ->
-            FilterChip(
-                modifiers and flag != 0,
-                { modifiers = modifiers xor flag },
-                { Text(label) },
-                Modifier.weight(1f),
-                enabled = enabled,
-            )
-        }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf(
-            ControlKey.Escape to "Esc",
-            ControlKey.Tab to "Tab",
-            ControlKey.Left to "←",
-            ControlKey.Up to "↑",
-            ControlKey.Down to "↓",
-            ControlKey.Right to "→",
-        ).forEach { (key, label) ->
-            OutlinedButton(
-                { send(RemoteInput(InputKind.Key, key.ordinal, modifiers)) },
-                Modifier.weight(1f).semantics { contentDescription = key.name },
-                enabled = enabled,
-                contentPadding = PaddingValues(2.dp),
-            ) {
-                Text(label, maxLines = 1)
-            }
-        }
-    }
-    if (moreKeys) {
-        ModalBottomSheet(onDismissRequest = { moreKeys = false }) {
-            val backspaceInteraction = remember { MutableInteractionSource() }
-            val backspacePressed by backspaceInteraction.collectIsPressedAsState()
-            val windowFocused = LocalWindowInfo.current.isWindowFocused
-            LaunchedEffect(backspacePressed, enabled, windowFocused) {
-                if (backspacePressed && enabled && windowFocused) {
-                    repeatBackspace {
-                        onInput(
-                            RemoteInput(
-                                InputKind.Key,
-                                ControlKey.Backspace.ordinal,
-                                modifiers,
-                            ),
-                        )
-                    }
-                }
-            }
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("Keyboard shortcuts", style = MaterialTheme.typography.titleLarge)
-                ControlKey.entries.chunked(3).forEach { keys ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        keys.forEach { key ->
-                            OutlinedButton(
-                                { send(RemoteInput(InputKind.Key, key.ordinal, modifiers)) },
-                                Modifier.weight(1f),
-                                enabled = enabled,
-                                interactionSource = if (key == ControlKey.Backspace) backspaceInteraction else null,
-                                contentPadding = PaddingValues(4.dp),
-                            ) { Text(key.name) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-internal suspend fun repeatBackspace(send: () -> Unit) {
-    delay(400)
-    while (true) {
-        send()
-        delay(60)
+        Touchpad(active, dragging, send, Modifier.fillMaxSize())
+        if (!active) prompt()
     }
 }

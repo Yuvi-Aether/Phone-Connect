@@ -1,9 +1,7 @@
 package application.phoneconnect.gamepad
 
-import android.os.Build
 import android.os.Bundle
 import android.view.Surface
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,10 +11,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntRect
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import application.phoneconnect.PhoneConnectApplication
 import application.phoneconnect.connection.ConnectionService
@@ -24,7 +18,7 @@ import application.phoneconnect.connection.Controller
 import application.phoneconnect.control.RemoteFeature
 import application.phoneconnect.control.RemotePhase
 import application.phoneconnect.control.RemoteSessionState
-import application.phoneconnect.pairing.PairingState
+import application.phoneconnect.model.AppState
 import application.phoneconnect.pairing.ThemePreference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -46,46 +40,14 @@ class GamepadActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         selectedPc = savedInstanceState?.getString(SELECTED_PC)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes =
-                window.attributes.apply {
-                    layoutInDisplayCutoutMode =
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                        } else {
-                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                        }
-                }
-        }
         var cutouts by mutableStateOf(emptyList<IntRect>())
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->
-            cutouts =
-                insets.displayCutout
-                    ?.boundingRects
-                    .orEmpty()
-                    .map { IntRect(it.left, it.top, it.right, it.bottom) }
-            ViewCompat.onApplyWindowInsets(view, insets)
-        }
+        configureGamepadWindow { cutouts = it }
         val profiles = GamepadProfiles(this)
         val sensors = GamepadSensors(this, profiles) { window.decorView.display?.rotation ?: Surface.ROTATION_0 }
         val initialProfile = profiles.initial()
         val connection = (application as PhoneConnectApplication).startup.getOrNull()
         controller = connection
-        if (connection != null) {
-            lifecycleScope.launch {
-                connection.state
-                    .map { it.gamepadSession()?.takeIf { session -> session.phase == RemotePhase.Active } }
-                    .distinctUntilChanged()
-                    .collectLatest { session ->
-                        if (session == null) return@collectLatest
-                        while (true) {
-                            sendSnapshot(connection, session)
-                            delay(GAMEPAD_SNAPSHOT_INTERVAL_MILLIS)
-                        }
-                    }
-            }
-        }
+        if (connection != null) observeSnapshots(connection)
         setContent {
             val state = connection?.state?.collectAsState()?.value
             val session = state?.gamepadSession()
@@ -103,16 +65,19 @@ class GamepadActivity : ComponentActivity() {
                 selectProfile = profiles::select,
                 saveProfile = profiles::save,
                 close = ::finish,
-                activeSessionId = active?.id,
-                sendInput = { input ->
-                    if (inForeground && active != null) {
-                        latestInput = active.id to input
-                        connection.sendGamepad(active.peerId, active.id, input)
-                    }
-                },
-                motionSource = sensors,
-                sensorsActive = inForeground,
-                inputReset = inputReset,
+                input =
+                    GamepadScreenInput(
+                        sessionId = active?.id,
+                        send = { input ->
+                            if (inForeground && active != null) {
+                                latestInput = active.id to input
+                                connection.sendGamepad(active.peerId, active.id, input)
+                            }
+                        },
+                        motionSource = sensors,
+                        sensorsActive = inForeground,
+                        resetGeneration = inputReset,
+                    ),
                 cutouts = cutouts,
                 connection = {
                     GamepadConnection(
@@ -126,15 +91,30 @@ class GamepadActivity : ComponentActivity() {
         }
     }
 
+    private fun observeSnapshots(connection: Controller) {
+        lifecycleScope.launch {
+            connection.state
+                .map { it.gamepadSession()?.takeIf { session -> session.phase == RemotePhase.Active } }
+                .distinctUntilChanged()
+                .collectLatest { session ->
+                    if (session == null) return@collectLatest
+                    while (true) {
+                        sendSnapshot(connection, session)
+                        delay(GAMEPAD_SNAPSHOT_INTERVAL_MILLIS)
+                    }
+                }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        hideSystemBars()
+        hideGamepadSystemBars()
         inForeground = true
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
+        if (hasFocus) hideGamepadSystemBars()
     }
 
     override fun onPause() {
@@ -159,7 +139,7 @@ class GamepadActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun PairingState.gamepadSession(): RemoteSessionState? =
+    private fun AppState.gamepadSession(): RemoteSessionState? =
         remoteSessions.firstOrNull { it.feature == RemoteFeature.GameMode && it.peerId == selectedPc }
 
     private fun sendSnapshot(
@@ -185,12 +165,5 @@ class GamepadActivity : ComponentActivity() {
         selectedPc?.let { controller?.stopRemote(it, RemoteFeature.GameMode) }
         selectedPc = null
         latestInput = null
-    }
-
-    private fun hideSystemBars() {
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
-        }
     }
 }

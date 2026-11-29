@@ -5,7 +5,10 @@ import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 
-internal fun sendClipboard(controller: PhoneConnectController, recipientId: String) {
+internal fun sendClipboard(
+    controller: PhoneConnectController,
+    recipientId: String,
+) {
     try {
         val clipboard = Toolkit.getDefaultToolkit().systemClipboard
         if (!clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor)) {
@@ -20,7 +23,10 @@ internal fun sendClipboard(controller: PhoneConnectController, recipientId: Stri
     }
 }
 
-internal fun copyClipboard(controller: PhoneConnectController, text: String) {
+internal fun copyClipboard(
+    controller: PhoneConnectController,
+    text: String,
+) {
     try {
         setClipboardText(text)
         controller.reportError("Copied to clipboard.")

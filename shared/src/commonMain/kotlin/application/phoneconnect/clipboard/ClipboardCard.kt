@@ -58,7 +58,7 @@ private fun ClipboardCard(
                 "Clipboard from ${clipboard.sender.name}",
                 style = MaterialTheme.typography.titleMedium,
             )
-            Text(clipboard.text.take(1200), maxLines = 6, overflow = TextOverflow.Ellipsis)
+            Text(clipboard.text.take(CLIPBOARD_PREVIEW_LENGTH), maxLines = 6, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onCopy) { Text("Copy") }
                 TextButton(onRemove) { Text("Remove") }
@@ -66,3 +66,5 @@ private fun ClipboardCard(
         }
     }
 }
+
+private const val CLIPBOARD_PREVIEW_LENGTH = 1200

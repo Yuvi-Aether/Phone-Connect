@@ -9,7 +9,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class CameraFrameTest {
-    private fun image(width: Int, height: Int, color: Color): ByteArray {
+    private fun image(
+        width: Int,
+        height: Int,
+        color: Color,
+    ): ByteArray {
         val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
         val graphics = image.createGraphics()
         graphics.color = color

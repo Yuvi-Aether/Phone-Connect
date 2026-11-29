@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +55,7 @@ internal data class GamepadSkin(
             onBackground = Color.White,
             surface = panel,
             onSurface = Color.White,
-            onSurfaceVariant = Color(0xFFD0D5D9),
+            onSurfaceVariant = gamepadMutedLabel,
             surfaceVariant = shoulder,
             surfaceContainerLow = panel,
             surfaceContainer = button,
@@ -64,18 +66,32 @@ internal data class GamepadSkin(
         )
 }
 
-private val xboxSkin = GamepadSkin(
-    Color(0xFF171A1E), Color(0xFF69727B), Color(0xFF343B43), Color(0xFF353B44),
-    Color(0xFF22282E), Color(0xFF404952), Color(0xFF4D555E), Color(0xFF8BD481),
-)
+private val xboxSkin =
+    GamepadSkin(
+        Color(0xFF171A1E),
+        Color(0xFF69727B),
+        Color(0xFF343B43),
+        Color(0xFF353B44),
+        Color(0xFF22282E),
+        Color(0xFF404952),
+        Color(0xFF4D555E),
+        Color(0xFF8BD481),
+    )
 
 internal val gamepadSkins =
     mapOf(
         GamepadLayout.Xbox to xboxSkin,
-        GamepadLayout.PlayStation to GamepadSkin(
-            Color(0xFF15171D), Color(0xFF707987), Color(0xFF343B46), Color(0xFF3E4653),
-            Color(0xFF242933), Color(0xFF525E6E), Color(0xFF454E5C), Color(0xFF8CB9FF),
-        ),
+        GamepadLayout.PlayStation to
+            GamepadSkin(
+                Color(0xFF15171D),
+                Color(0xFF707987),
+                Color(0xFF343B46),
+                Color(0xFF3E4653),
+                Color(0xFF242933),
+                Color(0xFF525E6E),
+                Color(0xFF454E5C),
+                Color(0xFF8CB9FF),
+            ),
         GamepadLayout.Custom to xboxSkin,
     )
 
@@ -108,24 +124,11 @@ internal fun ReferenceControlFace(
     val ps5 = layout == GamepadLayout.PlayStation
     val trigger = control == GamepadControl.LeftTrigger || control == GamepadControl.RightTrigger
     val shoulder = trigger || control == GamepadControl.LeftBumper || control == GamepadControl.RightBumper
-    val ring = control.isStick() || control in faceButtons || (layout == GamepadLayout.Xbox && control == GamepadControl.Dpad)
-    val base =
-        when {
-            ps5 && control == GamepadControl.Dpad -> Color.Transparent
-            control.isStick() || control == GamepadControl.Dpad -> skin.stickWell
-            ps5 && control in faceButtons -> Color(0xFF303641)
-            shoulder -> skin.shoulder
-            else -> skin.button
-        }
+    val ring =
+        control.isStick() || control in faceButtons || (layout == GamepadLayout.Xbox && control == GamepadControl.Dpad)
+    val base = controlBaseColor(control, ps5, shoulder, skin)
     val pressed = input.pressed(control)
-    val border =
-        when {
-            selected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-            base == Color.Transparent -> null
-            ps5 && control in faceButtons -> BorderStroke(1.dp, if (pressed) skin.accent else Color(0xFF626A76))
-            ps5 && !control.isStick() -> null
-            else -> BorderStroke(1.dp, if (pressed) skin.accent else skin.edge)
-        }
+    val border = controlBorder(control, ps5, selected, pressed, base, skin, MaterialTheme.colorScheme.primary)
     Surface(
         modifier,
         shape = if (ring) CircleShape else RoundedCornerShape(7.dp),
@@ -133,19 +136,27 @@ internal fun ReferenceControlFace(
         border = border,
     ) {
         when {
-            control.isStick() -> ReferenceStick(
-                input.stick(control),
-                control == GamepadControl.LeftStick,
-                skin,
-                layout,
-            )
-            control == GamepadControl.Dpad -> ReferenceDpad(input.dpad, skin)
-            else -> ReferenceButton(
-                control = control,
-                layout = layout,
-                pressed = pressed,
-                pressure = if (trigger) input.trigger(control) else 0f,
-            )
+            control.isStick() -> {
+                ReferenceStick(
+                    input.stick(control),
+                    control == GamepadControl.LeftStick,
+                    skin,
+                    layout,
+                )
+            }
+
+            control == GamepadControl.Dpad -> {
+                ReferenceDpad(input.dpad, skin)
+            }
+
+            else -> {
+                ReferenceButton(
+                    control = control,
+                    layout = layout,
+                    pressed = pressed,
+                    pressure = if (trigger) input.trigger(control) else 0f,
+                )
+            }
         }
     }
 }
@@ -176,18 +187,7 @@ private fun ReferenceButton(
         if (layout == GamepadLayout.Xbox && (control == GamepadControl.View || control == GamepadControl.Menu)) {
             XboxCenterIcon(view = control == GamepadControl.View)
         } else {
-            val label = control.displayLabel(layout)
-            val faceButton = control in faceButtons
-            val heightLimit = maxHeight.value * if (faceButton) 0.65f else 0.46f
-            val widthLimit = maxWidth.value / (0.66f * label.length)
-            Text(
-                label,
-                color = color,
-                fontWeight = if (faceButton) FontWeight.Bold else FontWeight.Medium,
-                fontSize = minOf(heightLimit, widthLimit, if (faceButton) 25f else 16f).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
+            ReferenceButtonLabel(control, layout, color)
         }
     }
 }
@@ -201,31 +201,27 @@ private fun ReferenceStick(
 ) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val diameter = minOf(maxWidth, maxHeight)
-        val cap = diameter * when {
-            layout == GamepadLayout.Xbox -> 0.65f
-            layout == GamepadLayout.PlayStation && !left -> 0.56f
-            else -> 0.58f
-        }
+        val cap =
+            diameter *
+                when {
+                    layout == GamepadLayout.Xbox -> 0.65f
+                    layout == GamepadLayout.PlayStation && !left -> 0.56f
+                    else -> 0.58f
+                }
+        val travel = diameter * 0.16f
+        val labelSize = (cap.value * 0.24f).coerceAtMost(16f).sp
         Box(
             Modifier
-                .offset(diameter * 0.16f * stick.x, diameter * 0.16f * stick.y)
+                .offset(travel * stick.x, travel * stick.y)
                 .size(cap)
                 .background(skin.stickCap, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val radius = size.minDimension / 2f
-                val edge = 1.dp.toPx()
-                val outline = if (layout == GamepadLayout.PlayStation) Color(0xFF89929E) else skin.edge
-                drawCircle(outline, radius - edge / 2, style = Stroke(edge))
-                if (layout == GamepadLayout.Xbox) {
-                    drawCircle(skin.edge.copy(alpha = 0.55f), radius * 0.72f, style = Stroke(edge))
-                }
-            }
+            Canvas(Modifier.fillMaxSize()) { drawStickRings(skin, layout) }
             Text(
                 if (left) "LS" else "RS",
                 color = Color.White,
-                fontSize = (cap.value * 0.24f).coerceAtMost(16f).sp,
+                fontSize = labelSize,
                 maxLines = 1,
             )
         }
@@ -233,7 +229,10 @@ private fun ReferenceStick(
 }
 
 @Composable
-private fun ReferenceDpad(direction: GamepadDirection, skin: GamepadSkin) {
+private fun ReferenceDpad(
+    direction: GamepadDirection,
+    skin: GamepadSkin,
+) {
     Canvas(Modifier.fillMaxSize()) {
         val half = size.minDimension * 0.44f
         val arm = half / 3f
@@ -262,11 +261,11 @@ private fun ReferenceDpad(direction: GamepadDirection, skin: GamepadSkin) {
                 lineTo(center.x - arm * 0.54f, center.y - half * 0.58f)
                 close()
             }
-        for (index in 0 until 4) {
+        for (index in 0 until DPAD_ARM_COUNT) {
             val distance = abs(direction.ordinal - index * 2)
             val active = direction != GamepadDirection.Center && (distance <= 1 || distance == 7)
-            rotate(index * 90f) {
-                drawPath(arrow, if (active) skin.accent else Color(0xFFD0D5D9))
+            rotate(index * RIGHT_ANGLE_DEGREES) {
+                drawPath(arrow, if (active) skin.accent else gamepadMutedLabel)
             }
         }
     }
@@ -278,14 +277,93 @@ private fun XboxCenterIcon(view: Boolean) {
         val unit = minOf(size.width, size.height) / 24f
         if (view) {
             val rectangle = Size(unit * 10, unit * 7)
-            drawRect(Color.White, center - Offset(7 * unit, 5 * unit), rectangle, style = Stroke(unit))
-            drawRect(Color(0xFF343B43), center - Offset(4 * unit, 2 * unit), rectangle)
-            drawRect(Color.White, center - Offset(4 * unit, 2 * unit), rectangle, style = Stroke(unit))
+            val behind = center - Offset(7 * unit, 5 * unit)
+            val front = center - Offset(4 * unit, 2 * unit)
+            drawRect(Color.White, behind, rectangle, style = Stroke(unit))
+            drawRect(gamepadIconFill, front, rectangle)
+            drawRect(Color.White, front, rectangle, style = Stroke(unit))
         } else {
             for (line in -1..1) {
                 val y = center.y + line * 5 * unit
-                drawLine(Color.White, Offset(center.x - 6 * unit, y), Offset(center.x + 6 * unit, y), 1.5f * unit)
+                val left = Offset(center.x - 6 * unit, y)
+                val right = Offset(center.x + 6 * unit, y)
+                val strokeWidth = 1.5f * unit
+                drawLine(Color.White, left, right, strokeWidth)
             }
         }
     }
 }
+
+private fun controlBaseColor(
+    control: GamepadControl,
+    ps5: Boolean,
+    shoulder: Boolean,
+    skin: GamepadSkin,
+): Color =
+    when {
+        ps5 && control == GamepadControl.Dpad -> Color.Transparent
+        control.isStick() || control == GamepadControl.Dpad -> skin.stickWell
+        ps5 && control in faceButtons -> playStationFace
+        shoulder -> skin.shoulder
+        else -> skin.button
+    }
+
+private fun controlBorder(
+    control: GamepadControl,
+    ps5: Boolean,
+    selected: Boolean,
+    pressed: Boolean,
+    base: Color,
+    skin: GamepadSkin,
+    selectedColor: Color,
+): BorderStroke? =
+    when {
+        selected -> BorderStroke(2.dp, selectedColor)
+        base == Color.Transparent -> null
+        ps5 && control in faceButtons -> BorderStroke(1.dp, if (pressed) skin.accent else playStationBorder)
+        ps5 && !control.isStick() -> null
+        else -> BorderStroke(1.dp, if (pressed) skin.accent else skin.edge)
+    }
+
+@Composable
+private fun BoxWithConstraintsScope.ReferenceButtonLabel(
+    control: GamepadControl,
+    layout: GamepadLayout,
+    color: Color,
+) {
+    val label = control.displayLabel(layout)
+    val faceButton = control in faceButtons
+    val heightLimit = maxHeight.value * if (faceButton) 0.65f else 0.46f
+    val widthLimit = maxWidth.value / (0.66f * label.length)
+    val labelSize = minOf(heightLimit, widthLimit, if (faceButton) 25f else 16f).sp
+    Text(
+        label,
+        color = color,
+        fontWeight = if (faceButton) FontWeight.Bold else FontWeight.Medium,
+        fontSize = labelSize,
+        maxLines = 1,
+        overflow = TextOverflow.Clip,
+    )
+}
+
+private fun DrawScope.drawStickRings(
+    skin: GamepadSkin,
+    layout: GamepadLayout,
+) {
+    val radius = size.minDimension / 2f
+    val edge = 1.dp.toPx()
+    val outline = if (layout == GamepadLayout.PlayStation) Color(0xFF89929E) else skin.edge
+    drawCircle(outline, radius - edge / 2, style = Stroke(edge))
+    if (layout == GamepadLayout.Xbox) {
+        val innerColor = skin.edge.copy(alpha = 0.55f)
+        val innerRadius = radius * 0.72f
+        drawCircle(innerColor, innerRadius, style = Stroke(edge))
+    }
+}
+
+private val gamepadMutedLabel = Color(0xFFD0D5D9)
+private val gamepadIconFill = Color(0xFF343B43)
+private val playStationFace = Color(0xFF303641)
+private val playStationBorder = Color(0xFF626A76)
+private const val DPAD_ARM_COUNT = 4
+private const val RIGHT_ANGLE_DEGREES = 90f

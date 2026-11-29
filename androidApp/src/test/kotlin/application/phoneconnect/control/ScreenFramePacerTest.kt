@@ -5,7 +5,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ScreenFramePacerTest {
-    private fun captures(refreshRate: Int, workNanos: Long): Int {
+    private fun captures(
+        refreshRate: Int,
+        workNanos: Long,
+    ): Int {
         val pacing = ScreenFramePacer()
         var count = 0
         repeat(refreshRate) { frame ->

@@ -3,14 +3,7 @@ package application.phoneconnect.control.transport
 import application.phoneconnect.control.RemoteFeature
 import application.phoneconnect.control.RemoteSessionState
 import application.phoneconnect.model.DevicePlatform
-import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
-import java.io.DataOutputStream
-import java.net.Socket
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Semaphore
-import java.util.concurrent.TimeUnit
+import application.phoneconnect.protocol.protocolInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,48 +12,101 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlin.test.assertFailsWith
-import java.util.UUID
+import kotlin.test.assertTrue
 
 class RemoteSessionTest {
-    private class Peer(platform: DevicePlatform) : AutoCloseable {
+    private class Peer(
+        platform: DevicePlatform,
+    ) : AutoCloseable {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val socket = Socket()
         val flushed = Semaphore(0)
-        val output = object : ByteArrayOutputStream() {
-            override fun flush() {
-                flushed.release()
+        val output =
+            object : ByteArrayOutputStream() {
+                override fun flush() {
+                    flushed.release()
+                }
             }
-        }
         val states = ConcurrentHashMap<RemoteFeature, RemoteSessionState>()
         val messages = CopyOnWriteArrayList<String>()
         val frames = CopyOnWriteArrayList<ByteArray>()
-        val session = RemoteSession(
-            "test-peer",
-            platform,
-            socket,
-            DataOutputStream(output),
-            scope,
-            { feature, state ->
-                if (state == null) states.remove(feature) else states[feature] = state
-            },
-            { _, bytes -> frames.add(bytes) },
-            { false },
-            { true },
-            {},
-            {},
-            messages::add,
-            webcamEnabled = true
-        )
+        private val dataOutput = DataOutputStream(output)
+        val session =
+            RemoteSession(
+                "test-peer",
+                platform,
+                socket,
+                dataOutput,
+                scope,
+                object : RemoteSessionHost {
+                    override fun publish(
+                        feature: RemoteFeature,
+                        state: RemoteSessionState?,
+                    ) {
+                        if (state == null) states.remove(feature) else states[feature] = state
+                    }
+
+                    override fun frameReceived(
+                        feature: RemoteFeature,
+                        bytes: ByteArray,
+                    ) {
+                        frames.add(bytes)
+                    }
+
+                    override fun canAutomatically(feature: RemoteFeature) = false
+
+                    override fun claim(feature: RemoteFeature) = true
+
+                    override fun release(feature: RemoteFeature) = Unit
+
+                    override fun applyInput(input: application.phoneconnect.control.RemoteInput) = Unit
+
+                    override fun report(message: String) {
+                        messages.add(message)
+                    }
+                },
+                webcamEnabled = true,
+            )
 
         override fun close() {
             session.close()
             socket.close()
             scope.cancel()
+            dataOutput.close()
         }
+
+        fun handle(
+            command: String,
+            frame: DataOutputStream.() -> Unit,
+        ): Boolean = protocolInput(frame).use { session.handle(command, it) }
+
+        fun awaitBlockedWriter() =
+            runBlocking {
+                val threads =
+                    java.lang.management.ManagementFactory
+                        .getThreadMXBean()
+                val monitor = System.identityHashCode(socket)
+                withTimeout(5000) {
+                    while (threads.getThreadInfo(threads.allThreadIds).filterNotNull().none {
+                            it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == monitor
+                        }
+                    ) {
+                        delay(1)
+                    }
+                }
+            }
     }
 
     @Test
@@ -68,14 +114,27 @@ class RemoteSessionTest {
         listOf(RemoteFeature.Screen, RemoteFeature.Webcam).forEach { feature ->
             Peer(DevicePlatform.Android).use { phone ->
                 fun start() {
-                    if (feature == RemoteFeature.Screen) phone.session.startScreen() else phone.session.startWebcam()
+                    if (feature ==
+                        RemoteFeature.Screen
+                    ) {
+                        phone.session.video.startScreen()
+                    } else {
+                        phone.session.video.startWebcam()
+                    }
                 }
 
-                fun send(value: Byte, id: String) {
-                    if (feature == RemoteFeature.Screen) phone.session.sendFrame(
-                        byteArrayOf(value), id
-                    )
-                    else phone.session.sendWebcamFrame(byteArrayOf(value), id)
+                fun send(
+                    value: Byte,
+                    id: String,
+                ) {
+                    if (feature == RemoteFeature.Screen) {
+                        phone.session.video.sendFrame(
+                            byteArrayOf(value),
+                            id,
+                        )
+                    } else {
+                        phone.session.video.sendWebcamFrame(byteArrayOf(value), id)
+                    }
                 }
                 start()
                 val previous = phone.states.getValue(feature).id
@@ -109,19 +168,20 @@ class RemoteSessionTest {
     fun webcamFramesAreBoundToTheActiveConsentSessionAndSizeLimit() {
         Peer(DevicePlatform.Windows).use { pc ->
             val id = UUID.randomUUID().toString()
-            fun frame(session: String, declaredSize: Int = 1) {
-                val bytes = ByteArrayOutputStream().also { buffer ->
-                    DataOutputStream(buffer).apply {
-                        writeUTF(session); writeInt(declaredSize); writeByte(42)
-                    }
-                }.toByteArray()
-                pc.session.handle("WEBCAM_FRAME", DataInputStream(bytes.inputStream()))
+
+            fun frame(
+                session: String,
+                declaredSize: Int = 1,
+            ) {
+                pc.handle("WEBCAM_FRAME") {
+                    writeUTF(session)
+                    writeInt(declaredSize)
+                    writeByte(42)
+                }
             }
             frame(id)
             assertTrue(pc.frames.isEmpty(), "Frames before consent must be ignored")
-            val start =
-                ByteArrayOutputStream().also { DataOutputStream(it).writeUTF(id) }.toByteArray()
-            pc.session.handle("WEBCAM_START", DataInputStream(start.inputStream()))
+            pc.handle("WEBCAM_START") { writeUTF(id) }
             frame(UUID.randomUUID().toString())
             assertTrue(pc.frames.isEmpty(), "Another session's frames must be ignored")
             frame(id)
@@ -137,7 +197,7 @@ class RemoteSessionTest {
     fun lifecycleCommandsStayOrderedWhenTheWriterIsBusy() {
         listOf(
             DevicePlatform.Android to RemoteFeature.Control,
-            DevicePlatform.Windows to RemoteFeature.Screen
+            DevicePlatform.Windows to RemoteFeature.Screen,
         ).forEach { (platform, feature) ->
             repeat(3) {
                 val other =
@@ -145,16 +205,15 @@ class RemoteSessionTest {
                 Peer(platform).use { sender ->
                     Peer(other).use { receiver ->
                         synchronized(sender.socket) {
-                            sender.session.request(feature)
-                            Thread.sleep(20)
+                            sender.session.consent.request(feature)
+                            sender.awaitBlockedWriter()
                             sender.session.stop(feature)
-                            sender.session.request(feature)
+                            sender.session.consent.request(feature)
                             sender.session.stop(feature)
-                            Thread.sleep(20)
                         }
                         assertTrue(
                             sender.flushed.tryAcquire(4, 5, TimeUnit.SECONDS),
-                            "Lifecycle commands did not flush"
+                            "Lifecycle commands did not flush",
                         )
                         val commands = mutableListOf<String>()
                         DataInputStream(sender.output.toByteArray().inputStream()).use { input ->
@@ -167,11 +226,16 @@ class RemoteSessionTest {
                         }
                         assertEquals(
                             listOf(
-                                "REMOTE_REQUEST", "REMOTE_STOP", "REMOTE_REQUEST", "REMOTE_STOP"
-                            ), commands
+                                "REMOTE_REQUEST",
+                                "REMOTE_STOP",
+                                "REMOTE_REQUEST",
+                                "REMOTE_STOP",
+                            ),
+                            commands,
                         )
                         assertTrue(
-                            receiver.states.isEmpty(), "A cancelled request left a stale prompt"
+                            receiver.states.isEmpty(),
+                            "A cancelled request left a stale prompt",
                         )
                     }
                 }
@@ -180,33 +244,37 @@ class RemoteSessionTest {
     }
 
     @Test
-    fun closingWhileTheWriterIsBusyDropsQueuedCommands() = runBlocking {
-        Peer(DevicePlatform.Android).use { peer ->
-            synchronized(peer.socket) {
-                peer.session.request(RemoteFeature.Control)
-                Thread.sleep(20)
-                peer.session.close()
+    fun closingWhileTheWriterIsBusyDropsQueuedCommands() =
+        runBlocking {
+            Peer(DevicePlatform.Android).use { peer ->
+                synchronized(peer.socket) {
+                    peer.session.consent.request(RemoteFeature.Control)
+                    peer.awaitBlockedWriter()
+                    peer.session.close()
+                }
+                withTimeout(5000) {
+                    peer.scope.coroutineContext.job.children
+                        .toList()
+                        .forEach { it.join() }
+                }
+                assertEquals(0, peer.output.size())
+                assertTrue(peer.states.isEmpty())
             }
-            withTimeout(5000) {
-                peer.scope.coroutineContext.job.children.toList().forEach { it.join() }
-            }
-            assertEquals(0, peer.output.size())
-            assertTrue(peer.states.isEmpty())
         }
-    }
 
     @Test
-    fun floodedCommandQueueClosesInsteadOfGrowingWithoutLimit() = runBlocking {
-        Peer(DevicePlatform.Android).use { peer ->
-            synchronized(peer.socket) {
-                repeat(100) {
-                    peer.session.request(RemoteFeature.Control)
-                    peer.session.stop(RemoteFeature.Control)
+    fun floodedCommandQueueClosesInsteadOfGrowingWithoutLimit() =
+        runBlocking {
+            Peer(DevicePlatform.Android).use { peer ->
+                synchronized(peer.socket) {
+                    repeat(100) {
+                        peer.session.consent.request(RemoteFeature.Control)
+                        peer.session.stop(RemoteFeature.Control)
+                    }
                 }
+                withTimeout(5000) { while (!peer.socket.isClosed) delay(10) }
+                assertTrue(peer.states.isEmpty())
+                assertTrue(peer.messages.any { it.contains("busy") })
             }
-            withTimeout(5000) { while (!peer.socket.isClosed) delay(10) }
-            assertTrue(peer.states.isEmpty())
-            assertTrue(peer.messages.any { it.contains("busy") })
         }
-    }
 }

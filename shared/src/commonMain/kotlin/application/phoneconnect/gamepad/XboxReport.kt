@@ -36,7 +36,8 @@ internal fun GamepadState.toXboxReport(includeGuide: Boolean = true): ByteArray 
 
 internal fun ByteArray.isXboxReport(allowGuide: Boolean = true): Boolean {
     val reserved = if (allowGuide) RESERVED_BUTTONS_MASK else LEGACY_RESERVED_BUTTONS_MASK
-    return size == XBOX_REPORT_BYTES && (this[1].toInt() and reserved) == 0 && (this[0].toInt() and DPAD_MASK) in xboxDpad
+    return size == XBOX_REPORT_BYTES && (this[1].toInt() and reserved) == 0 &&
+        (this[0].toInt() and DPAD_MASK) in xboxDpad
 }
 
 private fun ByteArray.putShort(

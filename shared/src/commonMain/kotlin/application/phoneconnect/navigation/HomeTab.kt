@@ -18,12 +18,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import application.phoneconnect.devices.ConnectedDevices
 import application.phoneconnect.devices.connectedDevices
-import application.phoneconnect.pairing.PairingState
+import application.phoneconnect.model.AppState
 import application.phoneconnect.pairing.PhoneConnectController
 
 @Composable
 internal fun HomeTab(
-    state: PairingState,
+    state: AppState,
     controller: PhoneConnectController,
     onSendFile: (String) -> Unit,
     onSendClipboard: (String) -> Unit,
@@ -41,7 +41,7 @@ internal fun HomeTab(
 
 @Composable
 private fun WelcomeCard(
-    state: PairingState,
+    state: AppState,
     onOpenDevices: () -> Unit,
 ) {
     Card(

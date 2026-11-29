@@ -12,13 +12,15 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import application.phoneconnect.MainActivity
 import application.phoneconnect.PhoneConnectApplication
 import application.phoneconnect.R
 import application.phoneconnect.control.RemoteFeature
 import application.phoneconnect.control.RemotePhase
+import application.phoneconnect.model.AppState
 import application.phoneconnect.model.ConnectionStatus
-import application.phoneconnect.pairing.PairingState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +30,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-internal fun PairingState.needsConnectionService(): Boolean =
+internal fun AppState.needsConnectionService(): Boolean =
     busy || connections.any { it.status == ConnectionStatus.Connected }
 
 /** Keeps an explicitly started connection alive when the user switches to another app. */
@@ -41,7 +43,7 @@ class ConnectionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        if (Build.VERSION.SDK_INT >= 26) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(
                     CHANNEL,
@@ -63,33 +65,14 @@ class ConnectionService : Service() {
             disconnectDevices()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
-            return START_NOT_STICKY
-        }
-        try {
-            val status = notificationState(current.state.value)
-            val notification = notification(status.text, status.canDisconnect)
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(
-                    NOTIFICATION,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-                )
-            } else {
-                startForeground(NOTIFICATION, notification)
-            }
-        } catch (_: RuntimeException) {
-            current.reportError("Background connection unavailable. Keep Phone Connect open and reconnect.")
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (monitor == null) {
+        } else if (showForeground(current) && monitor == null) {
             monitor =
                 scope.launch {
                     current.state.map(::notificationState).distinctUntilChanged().collect { status ->
                         if (!status.active) {
                             stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf()
-                        } else if (Build.VERSION.SDK_INT < 33 ||
+                        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
                             PackageManager.PERMISSION_GRANTED
                         ) {
@@ -104,7 +87,25 @@ class ConnectionService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun notificationState(state: PairingState): ConnectionNotification {
+    private fun showForeground(current: Controller): Boolean {
+        try {
+            val status = notificationState(current.state.value)
+            val notification = notification(status.text, status.canDisconnect)
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+            )
+            return true
+        } catch (_: RuntimeException) {
+            current.reportError("Background connection unavailable. Keep Phone Connect open and reconnect.")
+            stopSelf()
+            return false
+        }
+    }
+
+    private fun notificationState(state: AppState): ConnectionNotification {
         val peers =
             state.connections.filter { it.status == ConnectionStatus.Connected }.map { connection ->
                 state.trustedDevices
@@ -196,11 +197,7 @@ class ConnectionService : Service() {
         /** Call only while an Activity is resumed, following the user's connection action. */
         internal fun start(context: Context) {
             val intent = Intent(context, ConnectionService::class.java)
-            if (Build.VERSION.SDK_INT >= 26) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            ContextCompat.startForegroundService(context, intent)
         }
     }
 }

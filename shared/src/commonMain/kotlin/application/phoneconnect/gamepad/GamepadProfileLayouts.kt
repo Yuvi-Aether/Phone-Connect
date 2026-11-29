@@ -9,20 +9,27 @@ private const val OUTER_THIRD = 1f / 3f
 private const val CONTROL_GAP = 6f
 
 internal val GamepadLayout.referenceAspect: Float
-    get() = when (this) {
-        GamepadLayout.Xbox -> 360f / 184f
-        GamepadLayout.PlayStation -> PLAYSTATION_REFERENCE_ASPECT
-        GamepadLayout.Custom -> 2f
-    }
+    get() =
+        when (this) {
+            GamepadLayout.Xbox -> 360f / 184f
+            GamepadLayout.PlayStation -> PLAYSTATION_REFERENCE_ASPECT
+            GamepadLayout.Custom -> 2f
+        }
 
 // Keep the controls in the outer thirds within thumb reach and give the middle the extra width.
-internal fun GamepadLayout.screenX(position: Float, aspectRatio: Float): Float {
+internal fun GamepadLayout.screenX(
+    position: Float,
+    aspectRatio: Float,
+): Float {
     val scale = widthScale(aspectRatio)
     val middle = ((position - OUTER_THIRD) / OUTER_THIRD).coerceIn(0f, 1f)
     return position * scale + middle * (1f - scale)
 }
 
-internal fun GamepadLayout.layoutX(screenX: Float, aspectRatio: Float): Float {
+internal fun GamepadLayout.layoutX(
+    screenX: Float,
+    aspectRatio: Float,
+): Float {
     val x = screenX.coerceIn(0f, 1f)
     val scale = widthScale(aspectRatio)
     val outer = OUTER_THIRD * scale
@@ -40,7 +47,11 @@ private fun GamepadLayout.widthScale(aspectRatio: Float): Float =
         1f
     }
 
-internal fun GamepadLayout.controlBounds(board: Size, placement: GamepadPlacement, control: GamepadControl): Rect {
+internal fun GamepadLayout.controlBounds(
+    board: Size,
+    placement: GamepadPlacement,
+    control: GamepadControl,
+): Rect {
     val aspect =
         placement.aspectRatio ?: when (control) {
             GamepadControl.LeftTrigger, GamepadControl.RightTrigger -> 1.60f
@@ -54,12 +65,18 @@ internal fun GamepadLayout.controlBounds(board: Size, placement: GamepadPlacemen
     return Rect(Offset(board.width * x - width / 2, board.height * placement.y - height / 2), Size(width, height))
 }
 
-internal fun GamepadProfile.visibleBounds(board: Size, available: Rect, exclusions: List<Rect>): Map<GamepadControl, Rect> {
+internal fun GamepadProfile.visibleBounds(
+    board: Size,
+    available: Rect,
+    exclusions: List<Rect>,
+): Map<GamepadControl, Rect> {
     val positions = mutableMapOf<GamepadControl, Rect>()
-    val controls = GamepadControl.entries.mapNotNull { control ->
-        val placement = placement(control)
-        if (placement.visible) control to layout.controlBounds(board, placement, control) else null
-    }.sortedWith(compareBy({ (control, _) -> control == GamepadControl.Guide }, { (_, bounds) -> bounds.top }))
+    val controls =
+        GamepadControl.entries
+            .mapNotNull { control ->
+                val placement = placement(control)
+                if (placement.visible) control to layout.controlBounds(board, placement, control) else null
+            }.sortedWith(compareBy({ (control, _) -> control == GamepadControl.Guide }, { (_, bounds) -> bounds.top }))
     for ((control, preferred) in controls) {
         val occupied = positions.values.map { it.inflate(CONTROL_GAP) }
         positions[control] = preferred.fitControl(available, exclusions + occupied)
@@ -67,27 +84,39 @@ internal fun GamepadProfile.visibleBounds(board: Size, available: Rect, exclusio
     return positions
 }
 
-internal fun Rect.fitControl(available: Rect, exclusions: List<Rect>): Rect {
+internal fun Rect.fitControl(
+    available: Rect,
+    exclusions: List<Rect>,
+): Rect {
     val fullSize = Size(width.coerceAtMost(available.width), height.coerceAtMost(available.height))
-    fun at(left: Float, top: Float, size: Size): Rect = Rect(
-        Offset(
-            left.coerceIn(available.left, (available.right - size.width).coerceAtLeast(available.left)),
-            top.coerceIn(available.top, (available.bottom - size.height).coerceAtLeast(available.top)),
-        ),
-        size,
-    )
+
+    fun at(
+        left: Float,
+        top: Float,
+        size: Size,
+    ): Rect =
+        Rect(
+            Offset(
+                left.coerceIn(available.left, (available.right - size.width).coerceAtLeast(available.left)),
+                top.coerceIn(available.top, (available.bottom - size.height).coerceAtLeast(available.top)),
+            ),
+            size,
+        )
 
     fun find(size: Size): Rect? {
         val preferred = at(left + (width - size.width) / 2, top + (height - size.height) / 2, size)
         if (exclusions.none(preferred::overlaps)) return preferred
         val lefts = listOf(preferred.left) + exclusions.flatMap { listOf(it.left - size.width, it.right) }
         val tops = listOf(preferred.top) + exclusions.flatMap { listOf(it.top - size.height, it.bottom) }
-        return lefts.asSequence().flatMap { x -> tops.asSequence().map { y -> at(x, y, size) } }
+        return lefts
+            .asSequence()
+            .flatMap { x -> tops.asSequence().map { y -> at(x, y, size) } }
             .filter { bounds -> exclusions.none(bounds::overlaps) }
             .minByOrNull { (it.topLeft - preferred.topLeft).getDistanceSquared() }
     }
 
-    return find(fullSize) ?: find(fullSize * 0.9f) ?: find(fullSize * 0.75f) ?: at(left, top, fullSize)
+    return find(fullSize) ?: find(fullSize * COMPACT_CONTROL_SCALE) ?: find(fullSize * MINIMUM_CONTROL_SCALE)
+        ?: at(left, top, fullSize)
 }
 
 private class ReferenceLayout(
@@ -159,3 +188,6 @@ internal val referencePlacements =
                 )
             },
     )
+
+private const val COMPACT_CONTROL_SCALE = 0.9f
+private const val MINIMUM_CONTROL_SCALE = 0.75f

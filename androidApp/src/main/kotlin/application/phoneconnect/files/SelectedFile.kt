@@ -11,7 +11,7 @@ internal suspend fun ContentResolver.sendSelectedFiles(
     recipientId: String,
     uris: List<Uri>,
 ) {
-    runCatching {
+    try {
         val files =
             uris.map { uri ->
                 val (name, size) =
@@ -30,8 +30,9 @@ internal suspend fun ContentResolver.sendSelectedFiles(
                 SelectedFile(name, size) { checkNotNull(openInputStream(uri)) }
             }
         controller.sendFiles(recipientId, files)?.join()
-    }.onFailure {
-        if (it is CancellationException) throw it
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
         controller.reportError("Couldn't read this file's name or size.")
     }
 }

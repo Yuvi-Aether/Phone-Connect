@@ -2,7 +2,10 @@ package application.phoneconnect.files
 
 import application.phoneconnect.model.DeviceIdentity
 
-data class FileDetails(val name: String, val size: Long)
+data class FileDetails(
+    val name: String,
+    val size: Long,
+)
 
 data class IncomingFile(
     val id: String,

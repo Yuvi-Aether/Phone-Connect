@@ -80,9 +80,11 @@ class ScreenViewerTest {
             val fittedSize = DpSize(size.width.dp, size.height.dp)
             val contentWidth = (size.width - insets.left - insets.right).toFloat()
             val contentHeight = (size.height - insets.top - insets.bottom).toFloat()
-            val scale = viewerContentScale(fittedSize, fittedSize).computeScaleFactor(
-                Size(width.toFloat(), height.toFloat()), Size(contentWidth, contentHeight)
-            )
+            val scale =
+                viewerContentScale(fittedSize, fittedSize).computeScaleFactor(
+                    Size(width.toFloat(), height.toFloat()),
+                    Size(contentWidth, contentHeight),
+                )
             assertEquals(contentWidth, width * scale.scaleX, 0.001f)
             assertEquals(contentHeight, height * scale.scaleY, 0.001f)
         }
@@ -93,7 +95,7 @@ class ScreenViewerTest {
         val scale =
             viewerContentScale(DpSize(800.dp, 600.dp), DpSize(432.dp, 960.dp)).computeScaleFactor(
                 Size(432f, 960f),
-                Size(800f, 600f)
+                Size(800f, 600f),
             )
         assertEquals(scale.scaleX, scale.scaleY)
         assertTrue(432 * scale.scaleX <= 800 && 960 * scale.scaleY <= 600)

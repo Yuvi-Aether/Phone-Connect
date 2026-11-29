@@ -12,6 +12,7 @@ import application.phoneconnect.control.MirroringTab
 import application.phoneconnect.devices.SharingActivity
 import application.phoneconnect.devices.TrustedDevices
 import application.phoneconnect.gamepad.GamepadTab
+import application.phoneconnect.model.AppState
 import application.phoneconnect.model.DevicePlatform
 import application.phoneconnect.pairing.PairingCard
 import application.phoneconnect.pairing.PairingInputs
@@ -38,32 +39,31 @@ fun App(
 ) {
     val state by controller.state.collectAsState()
     AppTheme(state.theme) {
-        var tab by remember { mutableStateOf(AppTab.Home) }
-        var controlPreviousTab by remember { mutableStateOf(AppTab.Home) }
-        val navigate: (AppTab) -> Unit = { target ->
-            if (target != tab) {
-                if (target == AppTab.Control) controlPreviousTab = tab
-                tab = target
-            }
-        }
-        val leaveControl = { navigate(controlPreviousTab) }
-        controlBackHandler(tab == AppTab.Control, leaveControl)
+        val navigator = remember { AppNavigator() }
+        val navigate: (AppTab) -> Unit = navigator::navigate
+        val leaveControl: () -> Unit = navigator::leaveControl
+        controlBackHandler(navigator.tab == AppTab.Control, leaveControl)
         var name by remember(state.device.name) { mutableStateOf(state.device.name) }
         val pairing = remember { PairingInputs() }
-        AppLayout(state, tab, navigate) { currentTab ->
+        val deviceList: @Composable (Boolean) -> Unit = { settings ->
+            TrustedDevices(
+                state,
+                controller,
+                settings,
+                onSendFile,
+                onSendClipboard,
+                onOpenUsbSettings,
+                ensureLocalNetworkAccess,
+            )
+        }
+        AppLayout(state, navigator.tab, navigate) { currentTab ->
             when (currentTab) {
                 AppTab.Home -> {
                     HomeTab(state, controller, onSendFile, onSendClipboard, navigate)
                 }
 
                 AppTab.Control -> {
-                    if (state.device.platform == DevicePlatform.Android) {
-                        ControlScreen(state, controller, onBack = leaveControl, onOpenScreen = {
-                            navigate(AppTab.Screen)
-                        })
-                    } else {
-                        ControlTab(state, controller)
-                    }
+                    ControlRoute(state, controller, leaveControl) { navigate(AppTab.Screen) }
                 }
 
                 AppTab.Screen -> {
@@ -79,33 +79,65 @@ fun App(
                 }
 
                 AppTab.Devices -> {
-                    SharingActivity(state, controller, onCopyClipboard)
-                    TrustedDevices(
+                    DevicesRoute(
                         state,
                         controller,
-                        false,
-                        onSendFile,
-                        onSendClipboard,
-                        onOpenUsbSettings,
+                        pairing,
+                        onScanQrCode,
+                        qrContent,
                         ensureLocalNetworkAccess,
+                        onCopyClipboard,
+                        deviceList,
                     )
-                    PairingCard(state, controller, pairing, onScanQrCode, qrContent, ensureLocalNetworkAccess)
                 }
 
                 AppTab.Settings -> {
-                    SettingsTab(state, controller, name, { name = it })
-                    TrustedDevices(
-                        state,
-                        controller,
-                        true,
-                        onSendFile,
-                        onSendClipboard,
-                        onOpenUsbSettings,
-                        ensureLocalNetworkAccess,
-                    )
+                    SettingsRoute(state, controller, name, { name = it }, deviceList)
                 }
             }
         }
         AppDialogs(state, controller, ensureLocalNetworkAccess)
     }
+}
+
+@Composable
+private fun ControlRoute(
+    state: AppState,
+    controller: PhoneConnectController,
+    onBack: () -> Unit,
+    onScreen: () -> Unit,
+) {
+    if (state.device.platform == DevicePlatform.Android) {
+        ControlScreen(state, controller, onBack = onBack, onOpenScreen = onScreen)
+    } else {
+        ControlTab(state, controller)
+    }
+}
+
+@Composable
+private fun DevicesRoute(
+    state: AppState,
+    controller: PhoneConnectController,
+    pairing: PairingInputs,
+    onScan: () -> Unit,
+    qrContent: @Composable (String) -> Unit,
+    ensureNetwork: (() -> Unit) -> Unit,
+    onCopy: (String) -> Unit,
+    deviceList: @Composable (Boolean) -> Unit,
+) {
+    SharingActivity(state, controller, onCopy)
+    deviceList(false)
+    PairingCard(state, controller, pairing, onScan, qrContent, ensureNetwork)
+}
+
+@Composable
+private fun SettingsRoute(
+    state: AppState,
+    controller: PhoneConnectController,
+    name: String,
+    onName: (String) -> Unit,
+    deviceList: @Composable (Boolean) -> Unit,
+) {
+    SettingsTab(state, controller, name, onName)
+    deviceList(true)
 }

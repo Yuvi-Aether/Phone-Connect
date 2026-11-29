@@ -2,10 +2,17 @@ package application.phoneconnect.clipboard.transport
 
 import application.phoneconnect.clipboard.MAX_CLIPBOARD_BYTES
 import application.phoneconnect.clipboard.ReceivedClipboard
-import application.phoneconnect.connection.IO_TIMEOUT_MILLIS
-import application.phoneconnect.connection.readBlock
-import application.phoneconnect.connection.writeBlock
+import application.phoneconnect.connection.transport.IO_TIMEOUT_MILLIS
+import application.phoneconnect.connection.transport.readBlock
+import application.phoneconnect.connection.transport.writeBlock
 import application.phoneconnect.model.DeviceIdentity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -14,13 +21,6 @@ import java.nio.charset.CharacterCodingException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.milliseconds
 
 /** Transfers text supplied by the apps. System clipboard access stays in the apps. */
@@ -43,7 +43,37 @@ internal class Clipboard(
     val isSending: Boolean get() = pending.get() != null
 
     fun send(text: String): Boolean {
-        val bytes = try {
+        val bytes = encodeText(text) ?: return false
+        val delivery = reserveDelivery()
+        if (delivery != null) {
+            onStatusChanged()
+            deliver(delivery, bytes)
+        }
+        return delivery != null
+    }
+
+    private fun reserveDelivery(): Delivery? {
+        if (closed.get() || !scope.isActive) return null
+        val delivery = Delivery()
+        return when {
+            !pending.compareAndSet(null, delivery) -> {
+                report("Wait for the current clipboard send to finish.")
+                null
+            }
+
+            closed.get() -> {
+                pending.compareAndSet(delivery, null)
+                null
+            }
+
+            else -> {
+                delivery
+            }
+        }
+    }
+
+    private fun encodeText(text: String): ByteArray? =
+        try {
             require(text.isNotEmpty()) { "The clipboard contains no text." }
             require(text.length <= MAX_CLIPBOARD_BYTES) { "Clipboard text must be at most 1 MiB." }
             text.encodeToByteArray(throwOnInvalidSequence = true).also {
@@ -51,63 +81,87 @@ internal class Clipboard(
             }
         } catch (_: CharacterCodingException) {
             report("Clipboard text contains unsupported characters.")
-            return false
-        } catch (error: Exception) {
+            null
+        } catch (error: IllegalArgumentException) {
             report(error.message ?: "Clipboard text could not be read.")
-            return false
+            null
         }
-        if (closed.get() || !scope.isActive) return false
-        val delivery = Delivery()
-        if (!pending.compareAndSet(null, delivery)) {
-            report("Wait for the current clipboard send to finish.")
-            return false
-        }
-        if (closed.get()) {
-            pending.compareAndSet(delivery, null)
-            return false
-        }
-        onStatusChanged()
-        scope.launch(Dispatchers.IO) {
-            try {
-                check(!closed.get())
-                report("Sending clipboard to ${peer.name}…")
-                synchronized(socket) {
-                    output.writeUTF("CLIPBOARD_TEXT")
-                    output.writeUTF(delivery.id)
-                    output.writeBlock(bytes)
-                    output.flush()
+
+    private fun deliver(
+        delivery: Delivery,
+        bytes: ByteArray,
+    ) {
+        scope
+            .launch(Dispatchers.IO) {
+                try {
+                    sendText(delivery, bytes)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IOException) {
+                    if (!closed.get()) report("Couldn't send the clipboard. Reconnect and try again.")
+                    runCatching { socket.close() }
+                } catch (_: Exception) {
+                    if (!closed.get()) report("Clipboard delivery could not be confirmed. Try again.")
                 }
-                val confirmed = withTimeoutOrNull(IO_TIMEOUT_MILLIS.milliseconds) {
-                    delivery.received.await()
-                    true
-                } ?: false
-                if (!closed.get()) report(
-                    if (confirmed) "Clipboard sent to ${peer.name}."
-                    else "Clipboard delivery could not be confirmed. Try again."
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: IOException) {
-                if (!closed.get()) report("Couldn't send the clipboard. Reconnect and try again.")
-                runCatching { socket.close() }
-            } catch (_: Exception) {
-                if (!closed.get()) report("Clipboard delivery could not be confirmed. Try again.")
+            }.invokeOnCompletion {
+                // Completion also runs if the scope was cancelled before the send could start.
+                if (pending.compareAndSet(delivery, null)) onStatusChanged()
             }
-        }.invokeOnCompletion {
-            // Completion also runs if the scope was cancelled before the send could start.
-            if (pending.compareAndSet(delivery, null)) onStatusChanged()
-        }
-        return true
     }
 
-    fun handle(command: String, input: DataInputStream, sender: DeviceIdentity): Boolean {
+    private suspend fun sendText(
+        delivery: Delivery,
+        bytes: ByteArray,
+    ) {
+        check(!closed.get())
+        report("Sending clipboard to ${peer.name}…")
+        synchronized(socket) {
+            output.writeUTF("CLIPBOARD_TEXT")
+            output.writeUTF(delivery.id)
+            output.writeBlock(bytes)
+            output.flush()
+        }
+        val confirmed =
+            withTimeoutOrNull(IO_TIMEOUT_MILLIS.milliseconds) {
+                delivery.received.await()
+                true
+            } ?: false
+        if (!closed.get()) {
+            report(
+                if (confirmed) {
+                    "Clipboard sent to ${peer.name}."
+                } else {
+                    "Clipboard delivery could not be confirmed. Try again."
+                },
+            )
+        }
+    }
+
+    fun handle(
+        command: String,
+        input: DataInputStream,
+        sender: DeviceIdentity,
+    ): Boolean {
         if (command != "CLIPBOARD_TEXT" && command != "CLIPBOARD_RECEIVED") return false
         val id = input.readUTF()
         require(CLIPBOARD_ID.matches(id)) { "Invalid clipboard frame" }
         if (command == "CLIPBOARD_RECEIVED") {
-            pending.get()?.takeIf { it.id == id }?.received?.complete(Unit)
-            return true
+            pending
+                .get()
+                ?.takeIf { it.id == id }
+                ?.received
+                ?.complete(Unit)
+        } else {
+            receiveText(id, input, sender)
         }
+        return true
+    }
+
+    private fun receiveText(
+        id: String,
+        input: DataInputStream,
+        sender: DeviceIdentity,
+    ) {
         val text =
             input.readBlock(MAX_CLIPBOARD_BYTES).decodeToString(throwOnInvalidSequence = true)
         require(text.isNotEmpty()) { "Empty clipboard frame" }
@@ -117,7 +171,6 @@ internal class Clipboard(
             output.writeUTF(id)
             output.flush()
         }
-        return true
     }
 
     fun close() {

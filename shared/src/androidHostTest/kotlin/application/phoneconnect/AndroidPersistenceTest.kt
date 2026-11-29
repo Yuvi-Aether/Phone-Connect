@@ -15,19 +15,22 @@ class AndroidPersistenceTest {
         try {
             val original = InstallationStore(directory, DevicePlatform.Android, "Phone")
             original.rename("My Android")
-            assertTrue(original.autoCopyClipboard())
+            assertTrue(original.autoCopyClipboard)
             original.setAutoCopyClipboard(false)
-            java.io.File(directory, "preferences.properties")
+            java.io
+                .File(directory, "preferences.properties")
                 .appendText("\nmirroringProfile=LowLatency\n")
             val restored = InstallationStore(directory, DevicePlatform.Android, "Ignored")
             assertEquals(original.identity(), restored.identity())
             assertEquals(original.keys.private, restored.keys.private)
-            assertFalse(restored.autoCopyClipboard())
+            assertFalse(restored.autoCopyClipboard)
             restored.setAutoCopyClipboard(true)
             assertTrue(
                 InstallationStore(
-                    directory, DevicePlatform.Android, "Ignored"
-                ).autoCopyClipboard()
+                    directory,
+                    DevicePlatform.Android,
+                    "Ignored",
+                ).autoCopyClipboard,
             )
         } finally {
             directory.deleteRecursively()
