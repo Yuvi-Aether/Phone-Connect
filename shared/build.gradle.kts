@@ -50,10 +50,6 @@ kotlin {
         jvmMain.dependencies {
             implementation(libs.bouncycastle.pkix)
         }
-        androidMain.dependencies {
-            implementation(libs.compose.uiToolingPreview)
-            implementation(libs.compose.uiTooling)
-        }
         commonMain.dependencies {
             implementation(libs.kotlinx.coroutinesCore)
             implementation(libs.compose.runtime)
@@ -72,10 +68,6 @@ kotlin {
             implementation(libs.androidx.testRunner)
         }
     }
-}
-
-dependencies {
-    androidRuntimeClasspath(libs.compose.uiTooling)
 }
 
 tasks.withType<Detekt>().matching { it.name in setOf("detektMainJvm", "detektMainAndroid") }.configureEach {

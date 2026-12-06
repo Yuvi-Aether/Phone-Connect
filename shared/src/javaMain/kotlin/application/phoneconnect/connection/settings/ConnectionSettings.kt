@@ -32,11 +32,14 @@ internal class ConnectionSettings(
         allowed: Boolean,
     ) {
         if (mutableState.value.device.platform != DevicePlatform.Windows) return
+        val paired = mutableState.value.trustedDevices.find { it.identity.id == peerId } ?: return
         saveSetting("Couldn't save PC control permission") {
             synchronized(store) {
-                val trusted =
-                    store.trustedDevices().find { it.identity.id == peerId }
-                        ?: error("Device is no longer paired")
+                val trusted = store.trustedDevices().find { it.identity.id == peerId }
+                check(
+                    trusted != null && trusted.publicKey == paired.publicKey &&
+                        trusted.pairedAtEpochMillis == paired.pairedAtEpochMillis,
+                ) { "Device is no longer paired" }
                 store.saveTrust(trusted.copy(alwaysAllowControl = allowed))
                 pairing.trusted.refreshTrust()
             }
@@ -122,7 +125,7 @@ internal class ConnectionSettings(
     }
 
     private fun reportError(message: String) {
-        mutableState.update { it.copy(message = message) }
+        mutableState.update { it.withMessage(message) }
     }
 
     fun close() = pending.close()

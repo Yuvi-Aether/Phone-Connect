@@ -1,6 +1,5 @@
 package application.phoneconnect.webcam
 
-import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
@@ -9,7 +8,6 @@ import android.os.Handler
 import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
-import android.view.WindowManager
 import application.phoneconnect.capture.CaptureReader
 import java.io.ByteArrayOutputStream
 
@@ -41,9 +39,8 @@ internal fun cameraFrames(
     }
 }
 
-@Suppress("DEPRECATION")
 internal fun cameraJpeg(
-    context: Context,
+    displayRotation: Int,
     image: Image,
     sensorOrientation: Int,
     front: Boolean,
@@ -58,7 +55,7 @@ internal fun cameraJpeg(
             image.planes.map { it.pixelStride }.toIntArray(),
         )
     val rotation =
-        when (context.getSystemService(WindowManager::class.java).defaultDisplay.rotation) {
+        when (displayRotation) {
             Surface.ROTATION_90 -> QUARTER_TURN_DEGREES
             Surface.ROTATION_180 -> HALF_TURN_DEGREES
             Surface.ROTATION_270 -> THREE_QUARTER_TURN_DEGREES

@@ -17,6 +17,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
 
 internal class PairingInvitations(
     private val store: InstallationStore,
@@ -40,11 +41,11 @@ internal class PairingInvitations(
             if (invitation?.let { it.payload.expiresAtEpochMillis <= now() } == true) {
                 invitation = null
                 mutableState.update {
-                    it.copy(
-                        offer = null,
-                        manualCode = null,
-                        message = "Pairing code expired. Create a new code.",
-                    )
+                    it
+                        .copy(
+                            offer = null,
+                            manualCode = null,
+                        ).withMessage("Pairing code expired. Create a new code.")
                 }
             }
         }
@@ -55,12 +56,12 @@ internal class PairingInvitations(
         synchronized(invitationLock) {
             invitation = null
             mutableState.update {
-                it.copy(
-                    device = store.identity(),
-                    offer = null,
-                    manualCode = null,
-                    message = "Device name saved",
-                )
+                it
+                    .copy(
+                        device = store.identity(),
+                        offer = null,
+                        manualCode = null,
+                    ).withMessage("Device name saved")
             }
         }
     }
@@ -173,7 +174,7 @@ internal class PairingInvitations(
                 }
             }
         return try {
-            withTimeout(PAIRING_CONSENT_MILLIS) { decision.await() }
+            withTimeout(PAIRING_CONSENT_MILLIS.milliseconds) { decision.await() }
         } finally {
             synchronized(invitationLock) {
                 approval = null
@@ -183,7 +184,7 @@ internal class PairingInvitations(
     }
 
     private fun reportError(message: String) {
-        mutableState.update { it.copy(message = message) }
+        mutableState.update { it.withMessage(message) }
     }
 
     private companion object {

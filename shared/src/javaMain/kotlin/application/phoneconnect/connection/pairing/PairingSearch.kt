@@ -63,7 +63,7 @@ internal class PairingSearch(
     }
 
     private fun reportError(message: String) {
-        mutableState.update { it.copy(message = message) }
+        mutableState.update { it.withMessage(message) }
     }
 
     fun findPcByCode(

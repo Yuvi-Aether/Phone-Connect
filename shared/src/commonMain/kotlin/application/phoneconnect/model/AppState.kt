@@ -20,6 +20,7 @@ data class AppState(
     val busy: Boolean = false,
     val findingPc: Boolean = false,
     val message: String? = null,
+    val messageRevision: Long = 0,
     val theme: ThemePreference = ThemePreference.System,
     val incomingFiles: List<IncomingFile> = emptyList(),
     val transfers: List<TransferProgress> = emptyList(),
@@ -40,6 +41,9 @@ data class AppState(
     val webcamSwitchingCamera: Boolean = false,
 ) {
     val receivedClipboard: ReceivedClipboard? get() = clipboardHistory.firstOrNull()
+
+    internal fun withMessage(message: String?): AppState =
+        copy(message = message, messageRevision = messageRevision + 1)
 
     internal fun withConnection(
         id: String,

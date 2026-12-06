@@ -45,6 +45,8 @@ internal class ClientConnection(
     private val features: PeerSessions,
 ) {
     val connecting = AtomicBoolean(false)
+    private val attempts = mutableMapOf<String, Any>()
+    private var pendingAttempt: Any? = null
 
     fun open(
         expected: DeviceIdentity,
@@ -55,17 +57,20 @@ internal class ClientConnection(
         now: () -> Long,
         protocol: String = protocols.last(),
     ) {
-        if (closed.get() || !connecting.compareAndSet(false, true)) return
-        if (sessions.containsKey(expected.id)) {
-            connecting.set(false)
-            return
+        val attempt = Any()
+        synchronized(sessions) {
+            if (closed.get() || connecting.get() || sessions.containsKey(expected.id)) return
+            connecting.set(true)
+            pendingAttempt = attempt
+            attempts[expected.id] = attempt
+            mutableState.update {
+                it
+                    .withConnection(expected.id, ConnectionStatus.Connecting, "Connecting over the local network…")
+                    .copy(busy = true)
+                    .withMessage(null)
+            }
         }
-        mutableState.update {
-            it
-                .withConnection(expected.id, ConnectionStatus.Connecting, "Connecting over the local network…")
-                .copy(busy = true, message = null)
-        }
-        scope.launch { connect(expected, endpoint, pin, token, protocols, now, protocol) }
+        scope.launch { connect(expected, endpoint, pin, token, protocols, now, protocol, attempt) }
     }
 
     private suspend fun connect(
@@ -76,6 +81,7 @@ internal class ClientConnection(
         protocols: List<String>,
         now: () -> Long,
         protocol: String,
+        attempt: Any,
     ) {
         var socket: SSLSocket? = null
         var retryLegacy = false
@@ -92,40 +98,62 @@ internal class ClientConnection(
             withContext(Dispatchers.IO) {
                 socket.startHandshake()
             }
-            authenticate(socket, expected, endpoint, pin, token, protocol, now)
+            authenticate(socket, expected, endpoint, pin, token, protocol, now, attempt)
         } catch (_: LegacyProtocolRequired) {
             retryLegacy = true
         } catch (_: PairingNoLongerTrusted) {
-            if (!closed.get()) pairing.trusted.forgetPc(expected.id, pin)
+            if (ownsAttempt(expected.id, attempt)) pairing.trusted.forgetPc(expected.id, pin)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: IOException) {
-            connectionFailed(expected, token, error)
+            connectionFailed(expected, token, error, attempt)
         } catch (error: GeneralSecurityException) {
-            connectionFailed(expected, token, error)
+            connectionFailed(expected, token, error, attempt)
         } catch (error: IllegalArgumentException) {
-            connectionFailed(expected, token, error)
+            connectionFailed(expected, token, error, attempt)
         } catch (error: IllegalStateException) {
-            connectionFailed(expected, token, error)
+            connectionFailed(expected, token, error, attempt)
         } catch (error: SecurityException) {
-            connectionFailed(expected, token, error)
+            connectionFailed(expected, token, error, attempt)
         } finally {
             socket?.let {
-                sessions.remove(expected.id, it)
                 sockets.remove(it)
                 runCatching { it.close() }
                 features.close(it)
             }
-            connecting.set(false)
-            if (retryLegacy && !closed.get()) {
+            if (finishAttempt(expected.id, socket, attempt, retryLegacy)) {
                 open(expected, endpoint, pin, token, protocols, now, protocols[protocols.indexOf(protocol) - 1])
-            } else {
-                mutableState.update {
-                    it.withConnection(expected.id, ConnectionStatus.Disconnected, "Disconnected").copy(busy = false)
-                }
             }
         }
     }
+
+    private fun ownsAttempt(
+        deviceId: String,
+        attempt: Any,
+    ): Boolean = synchronized(sessions) { !closed.get() && attempts[deviceId] === attempt }
+
+    internal fun finishAttempt(
+        deviceId: String,
+        socket: SSLSocket?,
+        attempt: Any,
+        retryLegacy: Boolean,
+    ): Boolean =
+        synchronized(sessions) {
+            if (socket != null) sessions.remove(deviceId, socket)
+            if (pendingAttempt === attempt) {
+                pendingAttempt = null
+                connecting.set(false)
+            }
+            val owned = attempts.remove(deviceId, attempt)
+            if (owned && !retryLegacy) {
+                mutableState.update {
+                    it
+                        .withConnection(deviceId, ConnectionStatus.Disconnected, "Disconnected")
+                        .copy(busy = connecting.get())
+                }
+            }
+            owned && retryLegacy && !closed.get()
+        }
 
     private suspend fun authenticate(
         socket: SSLSocket,
@@ -135,6 +163,7 @@ internal class ClientConnection(
         token: String,
         protocol: String,
         now: () -> Long,
+        attempt: Any,
     ) {
         socket.withDataStreams { input, output ->
             val remote = pairing.handshake.authenticatePc(socket, input, output, expected, token, protocol)
@@ -146,9 +175,15 @@ internal class ClientConnection(
                             remote.id,
                             ConnectionStatus.Connected,
                             "Authenticated · Local network · TLS 1.2",
-                        ).copy(busy = false, message = "Connected to ${remote.name}")
+                        ).copy(busy = false)
+                        .withMessage("Connected to ${remote.name}")
                 }
-                connecting.set(false)
+                synchronized(sessions) {
+                    if (pendingAttempt === attempt) {
+                        pendingAttempt = null
+                        connecting.set(false)
+                    }
+                }
                 receive(socket, input, output, remote)
             }
         }
@@ -179,7 +214,7 @@ internal class ClientConnection(
                             previous?.pairedAtEpochMillis ?: pairedAt,
                         ),
                     )
-                    sessions[remote.id] = socket
+                    synchronized(sessions) { sessions[remote.id] = socket }
                     true
                 }
             }
@@ -227,8 +262,9 @@ internal class ClientConnection(
         expected: DeviceIdentity,
         token: String,
         error: Exception,
+        attempt: Any,
     ) {
-        if (closed.get() ||
+        if (!ownsAttempt(expected.id, attempt) ||
             mutableState.value.connections
                 .find { it.deviceId == expected.id }
                 ?.status == ConnectionStatus.Disconnected
@@ -253,7 +289,7 @@ internal class ClientConnection(
                     }
                 }
             }
-        mutableState.update { it.copy(message = message) }
+        mutableState.update { it.withMessage(message) }
     }
 
     private companion object {

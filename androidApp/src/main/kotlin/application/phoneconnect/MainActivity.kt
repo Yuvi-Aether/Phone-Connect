@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -40,7 +41,11 @@ class MainActivity : ComponentActivity() {
     private var orientationBeforeGamepad: Int? = null
     private var gamepadOpen = false
     private val gamepadLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { gamepadOpen = false }
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            gamepadOpen = false
+            orientationBeforeGamepad?.let { requestedOrientation = it }
+            orientationBeforeGamepad = null
+        }
     private val capturePermissions = CapturePermissions(this, { controller }, ::requestConnectionNotification)
     private var fileRecipient: String? = null
     private val filePicker =
@@ -201,7 +206,7 @@ class MainActivity : ComponentActivity() {
         }
         val preferences = getSharedPreferences("connection_notification", MODE_PRIVATE)
         if (!preferences.getBoolean("requested", false)) {
-            preferences.edit().putBoolean("requested", true).apply()
+            preferences.edit { putBoolean("requested", true) }
             notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }

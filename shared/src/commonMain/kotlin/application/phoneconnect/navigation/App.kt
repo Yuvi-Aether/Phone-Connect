@@ -17,6 +17,7 @@ import application.phoneconnect.model.DevicePlatform
 import application.phoneconnect.pairing.PairingCard
 import application.phoneconnect.pairing.PairingInputs
 import application.phoneconnect.pairing.PhoneConnectController
+import application.phoneconnect.settings.GitHubCredit
 import application.phoneconnect.settings.SettingsTab
 import application.phoneconnect.webcam.WebcamTab
 
@@ -140,4 +141,5 @@ private fun SettingsRoute(
 ) {
     SettingsTab(state, controller, name, onName)
     deviceList(true)
+    GitHubCredit(controller::reportError)
 }

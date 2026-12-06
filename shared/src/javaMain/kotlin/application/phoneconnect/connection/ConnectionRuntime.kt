@@ -31,12 +31,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.DataOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
+import kotlin.time.Duration.Companion.milliseconds
 
 internal class ConnectionRuntime(
     val store: InstallationStore,
@@ -103,10 +103,12 @@ internal class ConnectionRuntime(
 
     init {
         scope.launch {
-            state.map { it.message }.distinctUntilChanged().collectLatest { message ->
+            state.map { it.messageRevision to it.message }.distinctUntilChanged().collectLatest { (revision, message) ->
                 if (message != null) {
-                    delay(MESSAGE_DURATION_MILLIS)
-                    mutableState.update { if (it.message == message) it.copy(message = null) else it }
+                    delay(MESSAGE_DURATION_MILLIS.milliseconds)
+                    mutableState.update {
+                        if (it.messageRevision == revision && it.message == message) it.withMessage(null) else it
+                    }
                 }
             }
         }
@@ -123,13 +125,30 @@ internal class ConnectionRuntime(
     }
 
     fun disconnect(deviceId: String) {
-        val socket = sessions.remove(deviceId)
-        socket?.let(features::closeRemote)
-        mutableState.update {
-            it.withConnection(deviceId, ConnectionStatus.Disconnected, "Disconnected").copy(message = "Disconnected")
+        detachDevice(deviceId) { socket ->
+            // Conscrypt sends TLS close_notify during close(), so teardown is network I/O too.
+            scope.launch { runCatching { socket.close() } }
         }
-        // Conscrypt sends TLS close_notify during close(), so teardown is network I/O too.
-        if (socket != null) scope.launch { runCatching { socket.close() } }
+    }
+
+    private fun detachDevice(
+        deviceId: String,
+        closeSocket: (SSLSocket) -> Unit,
+    ) {
+        val socket =
+            synchronized(sessions) {
+                sessions.remove(deviceId).also {
+                    mutableState.update { state ->
+                        state
+                            .withConnection(deviceId, ConnectionStatus.Disconnected, "Disconnected")
+                            .withMessage("Disconnected")
+                    }
+                }
+            }
+        if (socket != null) {
+            features.closeRemote(socket)
+            closeSocket(socket)
+        }
     }
 
     fun revoke(deviceId: String) {
@@ -137,27 +156,43 @@ internal class ConnectionRuntime(
             runCatching {
                 store.removeTrust(deviceId)
                 pairing.trusted.refreshTrust()
-                sessions[deviceId]?.let { socket ->
-                    features.closeRemote(socket)
-                    runCatching {
-                        synchronized(socket) {
-                            DataOutputStream(socket.outputStream).use { output ->
-                                output.writeUTF(if (serverContext == null) "REVOKE" else PAIRING_REVOKED)
-                                output.flush()
-                            }
-                        }
-                    }
-                }
-                disconnect(deviceId)
+                detachDevice(deviceId, ::closeRevokedSocket)
                 mutableState.update {
-                    it.copy(message = "Pairing revoked. To reconnect, create a new pairing code on Windows.")
+                    it.withMessage("Pairing revoked. To reconnect, create a new pairing code on Windows.")
                 }
             }.onFailure { reportError("Cannot revoke pairing: ${it.message}") }
         }
     }
 
+    private fun closeRevokedSocket(socket: SSLSocket) {
+        val deadline =
+            scope.launch {
+                delay(REVOCATION_GRACE_MILLIS)
+                runCatching { socket.close() }
+            }
+        scope.launch {
+            try {
+                runCatching { notifyRevoked(socket) }
+            } finally {
+                runCatching { socket.close() }
+                deadline.cancel()
+            }
+        }
+    }
+
+    private fun notifyRevoked(socket: SSLSocket) {
+        synchronized(socket) {
+            if (!socket.isClosed) {
+                features.writers[socket]?.let { output ->
+                    output.writeUTF(if (serverContext == null) "REVOKE" else PAIRING_REVOKED)
+                    output.flush()
+                }
+            }
+        }
+    }
+
     fun reportError(message: String) {
-        mutableState.update { it.copy(message = message) }
+        mutableState.update { it.withMessage(message) }
     }
 
     fun close() {
@@ -177,5 +212,6 @@ internal class ConnectionRuntime(
     private companion object {
         const val MESSAGE_DURATION_MILLIS = 5000L
         const val ADDRESS_REFRESH_MILLIS = 1000L
+        const val REVOCATION_GRACE_MILLIS = 1000L
     }
 }

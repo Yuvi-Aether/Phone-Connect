@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ConnectionSettingsTest {
@@ -45,15 +46,35 @@ class ConnectionSettingsTest {
     }
 
     @Test
-    fun noticesClearFiveSecondsAfterTheLatestMessage() =
+    fun repeatingANoticeRestartsItsFiveSecondTimer() =
         runBlocking {
             ConnectionFixture().use { devices ->
-                devices.pc.reportError("First notice")
+                devices.pc.reportError("Repeated notice")
                 delay(3000)
-                devices.pc.reportError("Latest notice")
+                devices.pc.reportError("Repeated notice")
                 delay(2500)
-                assertEquals("Latest notice", devices.pc.state.value.message)
+                assertEquals("Repeated notice", devices.pc.state.value.message)
                 awaitCondition { devices.pc.state.value.message == null }
             }
         }
+
+    @Test
+    fun queuedControlPermissionDoesNotApplyToAReplacementPairing() {
+        ConnectionFixture().use { devices ->
+            devices.pair()
+            val paired = devices.pcStore.trustedDevices().single()
+            synchronized(devices.pcStore) {
+                devices.pc.setAlwaysAllowControl(paired.identity.id, true)
+                devices.pcStore.saveTrust(paired.copy(pairedAtEpochMillis = paired.pairedAtEpochMillis + 1))
+            }
+            devices.pc.rename("Settings queue drained")
+            awaitCondition { devices.pc.state.value.device.name == "Settings queue drained" }
+            assertFalse(
+                devices.pcStore
+                    .trustedDevices()
+                    .single()
+                    .alwaysAllowControl,
+            )
+        }
+    }
 }

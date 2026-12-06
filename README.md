@@ -1,405 +1,468 @@
 # Phone Connect
 
-<div>
+<p align="center">
+  <img src="docs/assets/Logo.png" alt="Phone Connect logo" width="112" />
+</p>
+
+<div align="center">
 
 [![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF?style=for-the-badge&logo=kotlin)](https://kotlinlang.org/docs/multiplatform.html)
 ![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-0078D4?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=for-the-badge)
 </div>
-Kotlin Multiplatform app for Android phones and Windows PCs. Phone Connect provides QR pairing,
-trusted-device management, two-way file transfers, clipboard text, phone screen mirroring, and phone-to-PC
-touchpad and keyboard control, and a phone webcam over an authenticated local connection.
 
-## Build and run
+**Your Android phone and Windows PC, connected locally.**
 
-Use JDK 21 and the Android SDK platform configured in `gradle/libs.versions.toml` (currently API 37).
-Set `JAVA_HOME` to your JDK and `sdk.dir` in your untracked `local.properties` to the Android SDK.
-Use the existing Gradle wrapper; no system Gradle installation is required.
-The Windows camera binaries and their license notices are included in the project.
-Normal builds and launches do not need Visual Studio, a C++ compiler, PowerShell 7,
-OBS, a separate camera installer, or additional runtime downloads. Kotlin owns capture,
-consent, networking, UI, and the Windows sender; the bundled native component provides
-the Windows camera interface. The packaged Windows app includes its Java runtime.
-Optional native-component maintenance is documented in [desktopApp/native/camera/README.md](desktopApp/native/camera/README.md).
+Move files and clipboard text between devices, control your PC from your phone, mirror your phone's
+screen, or use it as a webcam and game controller on Windows. Phone Connect uses Kotlin Multiplatform and
+Compose Multiplatform, with encrypted connections over your local network and no account or cloud relay.
 
-On Windows, from the repository root:
+[Features](#features) · [Screenshots](#screenshots) · [Quick start](#quick-start) ·
+[Build from source](#build-from-source) · [Architecture](#architecture) · [Troubleshooting](#troubleshooting)
+
+## Features
+
+| Feature | What you can do |
+| --- | --- |
+| **Home and devices** | See connected devices, send files or clipboard text, and manage trusted pairings. |
+| **File sharing** | Send one file or a batch in either direction, with recipient approval, progress, speed, ETA, and cancellation. |
+| **Clipboard** | Automatically sync new PC copies to Android; manually send phone text back to Windows. |
+| **PC control** | Use your phone as a touchpad and keyboard, with mouse buttons, dragging, scrolling, and modifier keys. |
+| **Screen mirroring** | View your phone in a resizable Windows window, with Android consent for every sharing session. |
+| **Webcam** | Use your front or rear phone camera as **Phone Connect Camera** in compatible Windows applications. |
+| **GameMode** | Play with Xbox, PlayStation-style, or Custom touch layouts, analog controls, saved profiles, and supported motion input. |
+| **Settings** | Choose System, Light, or Dark appearance; rename devices and manage clipboard and control permissions. |
+
+Wi-Fi and USB tethering carry the same authenticated connection. GameMode requires the Windows
+controller setup described [below](#gamemode).
+
+## Screenshots
+
+### Devices and PC control
+
+| Connected devices and sharing | Touchpad and keyboard |
+| :---: | :---: |
+| <img src="docs/assets/ScreenShots/Home.jpg" alt="Android connected-device screen with file and clipboard sharing" width="260" /> | <img src="docs/assets/ScreenShots/Control.jpg" alt="Android touchpad, mouse buttons, keyboard, and modifier controls" width="260" /> |
+
+### Controller layouts
+
+**Xbox layout**
+
+<img src="docs/assets/ScreenShots/xbox%20style.jpg" alt="Landscape Xbox-style controller with sticks, D-pad, buttons, and independent triggers" width="760" />
+
+<details>
+<summary>PlayStation-style layout</summary>
+
+<img src="docs/assets/ScreenShots/playstation%20style.jpg" alt="Landscape PlayStation-style controller with a touchpad and analog controls" width="760" />
+
+</details>
+
+## Quick start
+
+### What you need
+
+| Device | Requirements |
+| --- | --- |
+| **Phone** | Android 7.0 / API 24 or newer. QR scanning requires Google Play services; manual pairing is also available. |
+| **PC** | Windows 10 or 11, x64, with Phone Connect running. The packaged Windows application includes its Java runtime. |
+| **Connection** | The same local Wi-Fi network, a hotspot that allows device-to-device traffic, or Android USB tethering. |
+| **Optional features** | Camera permission for Webcam, Android screen-sharing consent for mirroring, and ViGEmBus setup for GameMode. |
+
+### Before installation
+
+Use matching Android and Windows packages from this project's trusted distribution, or create them
+using [Build from source](#build-from-source). The current Windows build script does not code-sign
+the application or installers, so Windows may warn about an unknown publisher or block an
+unrecognized executable. Being unsigned explains a possible block; it does not prove a file is safe.
+
+#### If Windows Smart App Control blocks installation
+
+**Smart App Control is a Windows 11 feature. Turning it off is not required on every PC.**
+It can block unknown or unsigned applications, including the installer or a native DLL loaded by
+Phone Connect. See [Microsoft's Smart App Control overview](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/smart-app-control).
+
+If the message specifically names **Smart App Control**, and you trust the package and choose to
+accept the reduced protection:
+
+1. Open **Windows Security > App & browser control > Smart App Control settings**.
+2. Read the warning on your PC, then select **Off** if you decide to proceed.
+3. Reopen the Phone Connect installer. This changes protection for all applications, not just Phone Connect.
+
+Turning Smart App Control off removes an additional layer of protection. Whether you can turn it
+back on depends on your Windows build and updates; some builds require a Windows reset or
+reinstallation. Do not assume you can temporarily turn it off and immediately restore it. Read the
+current Windows warning and [Microsoft's settings guidance](https://support.microsoft.com/en-us/windows/security/windows-security/app-browser-control-in-the-windows-security-app)
+before changing it. Re-enabling it can also block the same unsigned application components again.
+
+**SmartScreen is different:** a **Windows protected your PC** reputation warning may offer
+**More info > Run anyway**. Use that option only after checking that you trust the file and its
+source; it does not bypass a Smart App Control block. Leave Microsoft Defender Antivirus and
+Windows Firewall enabled.
+
+For future public releases, the preferred distribution improvement is trusted code signing of
+the installer, application, and native binaries, as described in the Microsoft overview above.
+
+#### Install the packages
+
+1. On Windows, run either `Phone-Connect-Setup-<version>-x64.exe` or
+   `Phone-Connect-<version>-x64.msi`, complete setup, and open Phone Connect. Choose one installer format.
+2. On Android, open `Phone-Connect.apk` and follow the installation prompts. If Android asks, allow
+   installation from the trusted app you used to open that APK. The current packaged APK is a debug build.
+3. Keep both apps open and follow the pairing steps below. No separate Java installation is needed
+   for the packaged Windows app.
+
+### Pair your devices
+
+1. Open **Devices** on both apps. If devices are already paired, expand **Show pairing options**.
+2. On Windows, choose a listed local IPv4 address and select **Create pairing code**.
+3. On Android, select **Scan PC QR code**, or **Enter pairing code** and enter the 12-character code.
+4. Review the PC name and identity on your phone, then select **Confirm pairing**.
+5. On Windows, verify the phone and select **Trust phone**. Allow Android local-network access
+   and connection notifications when prompted.
+6. Return to **Home** to see the connected device and its sharing actions.
+
+Pairing invitations expire after two minutes and are single-use. Saved trust survives app restarts.
+After restarting or losing the network, select **Connect** on the phone's paired-device card.
+**Disconnect** preserves trust; **Revoke pairing** removes it.
+
+If automatic discovery fails, use **Enter PC address instead** with the address shown on Windows.
+Google's QR-scanner module may need an initial download; the short-code flow provides an alternative.
+
+### Connect over USB
+
+Connect a USB data cable and enable Android's **USB tethering** setting. On Windows, identify the
+USB adapter's IPv4 address from the addresses shown in **Devices**. Disconnect the existing phone
+connection, enter that address in the phone's **PC network address** field, and reconnect.
+
+Sharing and control then use that USB network connection. Return to the PC's Wi-Fi address to switch
+back. Normal USB use does not require Developer options, USB debugging, or ADB; tethering support
+depends on your phone and carrier.
+
+## Using Phone Connect
+
+### Files
+
+From **Home** or **Devices**, select **Send files** and choose one or more files. The receiver
+reviews the sender, names, and sizes, then selects **Download** or **Download all**. A batch gets
+one approval and transfers its files sequentially. Approval requests expire after 60 seconds.
+
+Transfer cards show progress, speed, remaining time, and the final result. **Cancel transfer**
+stops a queued or active transfer and removes its partial download. **Saving** means the received
+file is being written to its destination.
+
+- **Windows:** `Downloads/Phone Connect` in your user folder.
+- **Android 10+:** `Download/Phone Connect` in the Files app.
+- **Older Android:** the app-specific location shown after saving.
+
+### Clipboard
+
+- **PC → phone:** copy text in another Windows app, then paste on the connected phone.
+  **Sync PC clipboard to phone** is enabled by default; Windows may stay minimized.
+- **Phone → PC:** copy text, open Phone Connect, and select **Send clipboard**. Sending from Android
+  is manual because Android restricts background clipboard access.
+- **History:** the latest five received items remain in memory until removed or the app restarts.
+  Use **Copy**, **Remove**, or **Clear all**. Disable **Automatically copy received text** in Settings
+  to receive into history without replacing your clipboard.
+
+Only plain text up to 1 MiB is supported. Sync starts with the next new PC copy after connecting or
+enabling it; reconnecting does not send the existing clipboard, and received text is not echoed back.
+
+### Touchpad and keyboard
+
+Open **Control** on Android and select **Request PC control**. Approve it in Windows **Control**
+with **Allow once** or **Always allow**.
+
+Move or tap on the touchpad, scroll with two fingers, and use the mouse-button and modifier controls.
+To drag, hold **Left** while moving another finger, double-tap and hold, or use **Drag**. Select
+**Keyboard** and type in **Type on PC**; focus the target Windows app first.
+
+**Stop control**, disconnecting, or revoking permission releases held input. Only one phone can
+control the PC at a time. Manage persistent approval in **Settings → Paired devices → Always allow PC control**.
+
+### Screen mirroring
+
+On Android **Screen**, select **Share phone screen** and approve Android's sharing dialog.
+Alternatively, request the phone screen from Windows, then select **Choose screen to share** on Android.
+
+Playback opens in a separate, resizable Windows window and follows phone rotation. Close that window,
+use **Stop mirroring**, or stop from Android's sharing notification to end the session.
+Every new session requires fresh Android consent.
+
+Frame rate adapts automatically, up to 60 fps. The longest image edge is limited to 960 pixels.
+Screen audio is not streamed, and Android-protected content may appear blank.
+
+### Webcam
+
+1. Connect your devices and open **Webcam** on the phone.
+2. Choose **Front** or **Rear**, select **Start webcam**, and grant camera permission.
+   A PC-initiated request also requires confirmation on the phone.
+3. In a compatible Windows camera application, choose **Phone Connect Camera**.
+4. Switch lenses or use **Mirror video** while sharing. Select **Stop webcam** on either device
+   or in the Android notification when finished.
+
+Windows prepares the bundled camera component for the current user automatically, without a separate
+camera installer or administrator prompt. Keep the Windows app running while using the camera.
+
+The virtual camera supports 32-bit and 64-bit DirectShow clients and outputs 640 × 480 with a 60 fps
+target. Phone capture is automatic, up to 60 fps where the camera API supports it; actual fresh-frame
+rate depends on the device, lighting, processing, and network. Clients requiring a physical or
+Media Foundation camera may not list it. Microphone streaming is not implemented.
+Webcam orientation follows screen rotation while the phone is awake and keeps its last orientation
+while the screen is off.
+
+### GameMode
+
+**Windows setup:** open **Game mode** and select **Set up GameMode** if needed. This installs the
+bundled signed ViGEmBus 1.22.0 driver after your approval of the Windows administrator prompt.
+A compatible existing installation is reused.
+
+1. Pair and connect normally in **Devices**.
+2. On Android, open **Game mode → Open GameMode**, then use the controller's **⋮ → Connect PC**.
+3. Approve the phone in Windows **Game mode** with **Allow once** or **Allow always**.
+4. Choose **Xbox**, **PlayStation**, or **Custom** from the controller menu. Xbox is the default.
+   All layouts send virtual Xbox 360 controller input to Windows.
+5. Use **Edit profile** to move, resize, show or hide controls and tune sensitivity, dead zone,
+   response curve, and motion range. Select **Save profile** to keep edits for that layout.
+
+Controls include two analog sticks, stick clicks, D-pad, face and shoulder buttons, Guide, and
+independent analog triggers. The PlayStation-style touchpad drives the right stick; tapping it sends View.
+
+Where sensors are available, choose **Tilt steering** or **Gyro aiming**, hold the phone in your
+playing position, and select **Recenter**. Touch input temporarily overrides the corresponding
+motion-driven control. Touch-only play remains available without supported sensors.
+
+Up to four approved phones can connect, subject to available Windows XInput slots. Switching apps
+releases inputs while retaining the controller session; **Disconnect** or **Exit GameMode** removes
+the phone's controller. Leaving GameMode restores the previous screen orientation.
+
+Controller input uses an authenticated UDP channel with a 250 Hz target. Windows shows the actual
+received update rate; this is not a measurement of total game-response latency.
+
+**ViGEmBus is retired.** Game compatibility varies. Driver-free XInput support, broader compatibility
+testing, and end-to-end latency benchmarks remain follow-up work. See the
+[native gamepad notes](desktopApp/native/gamepad/README.md) for backend details.
+
+## Architecture
+
+Phone Connect shares its Compose screens, models, controller state, profiles, and connection logic.
+Android handles permissions, foreground services, capture, sensors, and downloads. Windows adds
+native clipboard/input integration, video playback, virtual-camera registration, and gamepad output.
+
+```mermaid
+flowchart LR
+    Phone["Android phone"] <-->|"TLS: files, clipboard, video and PC control"| PC["Windows PC"]
+    Phone -->|"AES-GCM UDP: GameMode input"| PC
+```
+
+```text
+androidApp/                 Android entry point and platform integrations
+desktopApp/                 Windows app, packaging, and native bridges
+shared/src/
+  commonMain/               Compose UI, AppState, models, profiles, input logic
+  javaMain/                 TLS/UDP networking, pairing, transfers, local storage
+  androidMain/              Android-specific shared implementations
+  jvmMain/                  Desktop TLS setup and platform implementations
+  commonTest/               Shared model, layout, navigation, and input tests
+  jvmTest/                  Socket integration, protocol, and persistence tests
+  androidHostTest/          Android storage and shared-suite host tests
+docs/assets/                Logo and screenshots
+config/detekt/              Maintainability and safety analysis rules
+```
+
+## Technologies used
+
+- Kotlin and Kotlin Multiplatform
+- Compose Multiplatform and Material 3
+- AndroidX and Lifecycle
+- Kotlin Coroutines and StateFlow
+- Java/JVM and JDK 21
+- C++
+- TCP/TLS 1.2, UDP, and AES-GCM
+- Android APIs: Camera2, MediaProjection, foreground services, sensors, clipboard, and MediaStore
+- SharedPreferences and properties files
+- JNA and Win32 APIs
+- DirectShow and Softcam
+- ViGEmClient, ViGEmBus, and XInput
+- Skiko and Skia
+- ZXing and Google Code Scanner
+- Gradle Kotlin DSL and Android Gradle Plugin
+- jpackage and Inno Setup 7
+- PowerShell, Visual Studio C++, and Windows SDK
+- Kotlin Test, JUnit 4, and Android test infrastructure
+- ktlint and Detekt
+
+## Build from source
+
+### Prerequisites
+
+- **JDK 21**, with `JAVA_HOME` pointing to it.
+- **Android SDK platform 37**, platform tools, and `sdk.dir` configured in your untracked
+  `local.properties` for Android builds.
+- **Windows x64** for the desktop integrations.
+- **PowerShell 7 (`pwsh`)**, Visual Studio C++ desktop build tools, and **Windows SDK 10.0.26100**
+  for a clean Windows build: Gradle compiles and packages the GameMode bridge.
+- Internet access for initial Gradle dependencies and the pinned native gamepad source/driver downloads.
+
+The camera DLLs are already bundled; rebuilding them is optional. People running a packaged Windows
+application do not need the JDK or C++ build tools. Its optional GameMode driver setup is separate
+from these developer requirements.
+
+Clone the repository and use its Gradle wrapper:
 
 ```powershell
+git clone https://github.com/Yuvi-Aether/Phone-Connect.git
+cd Phone-Connect
+
+# Build the Android APK
 .\gradlew.bat :androidApp:assembleDebug
+
+# Install on a device or emulator connected through ADB
 .\gradlew.bat :androidApp:installDebug
+
+# Run the Windows app from source
 .\gradlew.bat :desktopApp:run
+
+# Create a Windows application image with its Java runtime
+.\gradlew.bat :desktopApp:createDistributable
 ```
 
-The APK is `androidApp/build/outputs/apk/debug/androidApp-debug.apk`.
-For a self-contained Windows application image:
+| Output | Location |
+| --- | --- |
+| Android APK | `androidApp/build/outputs/apk/debug/androidApp-debug.apk` |
+| Windows application image | `desktopApp/build/compose/binaries/main/app/phoneconnect/` |
+| Windows launcher | `phoneconnect.exe` inside that image |
+
+Keep the complete Windows image together. To build the Windows EXE and MSI installers and
+collect the Android debug APK, install [Inno Setup 7](https://jrsoftware.org/inno-setup/downloads)
+and the Visual Studio C++ desktop tools with the Windows SDK, close the development Windows
+app, and run:
 
 ```powershell
-.\gradlew.bat :desktopApp:createDistributable --no-configuration-cache
+.\Packaging\build-release.ps1
 ```
 
-The application image is under `desktopApp/build/compose/binaries/main/app/`.
-MSI packaging remains configured (`:desktopApp:packageMsi`) and needs the packaging tools
-required by Compose/jpackage on Windows. The Windows image includes the EC crypto module for TLS.
-Other operating-system packaging entries from the original scaffold are preserved.
+Outputs are `artifacts/Phone-Connect-Setup-<version>-x64.exe`,
+`artifacts/Phone-Connect-<version>-x64.msi`, and `artifacts/Phone-Connect.apk`.
+Android release signing is not configured. Both Windows installers use the Windows folder
+picker and the bundled Java runtime. The EXE uses a per-user application folder and supports
+light/dark Windows appearance. After interactive uninstall, a completion message explains how
+to manually remove app data, cached camera files, received files, and the shared ViGEmBus driver.
+Uninstall leaves these items in place. Silent uninstall and upgrades do not show this message.
+Packaging sources live in `Packaging/`; generated files in
+`artifacts/` remain ignored by Git. Gradle keeps its normal `clean` behavior.
 
-On a machine with limited free memory, append `--max-workers=2` and
-`'-Pkotlin.compiler.execution.strategy=in-process'` to run fewer build workers.
+For a memory-constrained machine, append `--max-workers=2` and
+`'-Pkotlin.compiler.execution.strategy=in-process'` to the Gradle command.
+Optional native maintenance is documented for the
+[camera](desktopApp/native/camera/README.md) and [gamepad](desktopApp/native/gamepad/README.md).
 
-## Phone webcam (Phase 5)
+## Testing and code quality
 
-1. Open Phone Connect on Windows, then pair and connect in **Devices** on the same private Wi-Fi network.
-2. **Phone Connect Camera** is prepared automatically for the current Windows account.
-   No manual installation or administrator access is needed. It supports both 64-bit and
-   32-bit DirectShow calling apps on Windows 10 and 11 while Phone Connect is running.
-3. On the phone, open **Webcam**, choose Front or Rear, then **Start webcam** and grant
-   Android camera permission. A Windows request also requires **Allow and start camera**
-   on the phone. Connecting or reopening either app never starts the camera automatically.
-   Front and Rear can be changed while sharing; the webcam session remains connected during
-   the brief lens change. **Mirror video** flips the outgoing video and Windows preview.
-   The selected lens survives tab changes, activity recreation, and switching between
-   Wi-Fi and USB connections. Frame rate is automatic.
-4. Open Zoom, Teams, or your browser, and select **Phone Connect Camera**
-   as its camera. Keep Phone Connect running on Windows. Use the meeting app's microphone;
-   phone microphone streaming is not part of this phase.
-5. Stop from either Webcam tab or Android's **Stop webcam** notification. Disconnecting or
-   unpairing ends the session. The Windows output clears after Stop, or within roughly
-   two seconds without fresh video. Only one phone can own the Windows webcam at a time.
-
-The Windows output is 640 × 480 with a 60 fps target, preserving the phone image's aspect ratio.
-The phone automatically targets up to 60 fps when the selected camera advertises a matching
-auto-exposure range and sufficient YUV output speed for the selected resolution; otherwise
-it targets up to 30 fps. There is no manual frame-rate selector. Android chooses the actual
-capture rate within the supported range according to exposure and lighting. Slow processing
-or connections drop older frames so video stays current.
-Some phones reserve 60 fps for their own camera app and do not expose it to third-party apps.
-The Windows preview reports the measured rate of fresh video frames, so a 60 fps output
-does not imply that the phone supplied 60 different images each second. Actual capture
-rate depends on lighting, the phone, camera, network, and JPEG processing. This is
-a DirectShow camera: camera clients that only support physical devices or Media Foundation
-may not list it. Windows' own Camera app is not the compatibility test for this component.
-
-For wired video, use a USB data cable and Android's normal **USB tethering** setting.
-No Developer options, USB debugging, ADB, or camera driver on Android is required. In
-Windows, identify the USB tethering adapter's IPv4 address (the app lists PC addresses).
-In Android **Devices**, disconnect the PC, enter that USB address in the trusted device's
-**PC network address** field, and reconnect. The
-existing certificate and pairing are checked again. Then start Webcam. Video and control
-use this selected USB network connection; the apps do not silently switch back to Wi-Fi.
-USB tethering availability and simultaneous Wi-Fi depend on the phone and its firmware.
-Reconnect to the PC's Wi-Fi address to return to wireless use.
-
-Camera binaries are kept under `%LOCALAPPDATA%/PhoneConnect/camera/<checksum>/` so their
-registered paths remain valid when the app image moves. The bundled Softcam MIT notice
-and Microsoft Base Classes notice are inside `camera/` in the desktop application JAR.
-The app registers the camera automatically at startup and removes its registration on
-normal exit. Native development checks are optional and described in the native README.
-
-## Pair the phone and PC
-
-1. Connect both devices to the same private local network. A phone hotspot also works if clients can reach each other.
-2. Open Phone Connect on Windows. Select the PC's Wi-Fi IPv4 address, then **Create pairing code**.
-3. On Android, tap **Scan PC QR code** or **Enter pairing code** and type the 12 characters shown on the PC.
-   Review the PC name and identity, then tap **Confirm pairing**.
-4. On Android 17 or later, allow local-network access when requested.
-5. On the PC, verify the phone identity and tap **Trust phone**.
-6. Both devices show an authenticated local network connection. Saved devices survive app restarts;
-   tap **Connect** on the phone to reconnect, or **Revoke pairing** on either device to remove trust.
-
-The short code and QR share a two-minute, single-use invitation. Either method consumes it once a valid phone requests desktop approval.
-Rejection, timeout, or an interrupted initial pairing requires a fresh code.
-The Google Code Scanner requires Google Play services and may download its scanning module on first use.
-No separate camera permission is requested by Phone Connect. If **Find PC** cannot discover your computer,
-tap **Enter PC address instead** on Android and enter the address shown on Windows along with the short code.
-
-Settings on both apps provide a locally saved System/Light/Dark theme, device name, and trusted devices.
-Updated names reach connected peers on the next heartbeat.
-
-## Send and download files
-
-Update both apps to the Phase 2 build. Once the devices are connected, select **Send files** next to
-the receiving device and choose one or more files. For multiple files, the receiving device shows
-the sender, file list, and total size in one prompt with **Download all** and **Decline**.
-One approval covers only that selection, which transfers one file at a time. The sender starts streaming only after
-approval. Offers expire after 60 seconds. Keep both apps open until the sender confirms completion.
-In-app notices clear after five seconds; download approval prompts remain until answered or expired.
-The connection checks file-transfer support during authentication. A device running Phase 1 can
-stay connected, and attempts to send it a file show a message to update both apps.
-Both screens show a progress bar, percentage, transferred and total size, current speed, and an
-estimated time remaining. After the bytes arrive, the status changes to **Saving** until the
-receiving device finishes saving the file. Recent results stay visible until the app closes.
-Select **Cancel transfer** on either device while a file is waiting for approval or being
-transferred. Partial downloads are removed and the device connection stays available.
-
-On Windows, received files are saved in `Downloads/Phone Connect` in your user folder. On Android 10
-and later, find them in `Download/Phone Connect` in the Files app. On older Android versions, the
-download message shows the app-specific download folder.
-
-## Share clipboard text
-
-Update both apps to the Phase 3 build and connect your paired devices.
-
-**Windows → Android:** Copy text in another Windows app, then use **Paste** on your connected
-phone. Phone Connect can stay minimized on Windows and run in the background on Android.
-There is no need to press Send clipboard or open Phone Connect on the receiving phone.
-
-**Sync PC clipboard to phone** is enabled by default in Windows Settings. It sends new copies to
-connected, trusted phones. Sync starts with the next copy after connecting or enabling the switch,
-so an existing clipboard is not sent on startup or reconnect. Turn the switch off to pause sync.
-Text received from a phone or copied through Phone Connect's history is not automatically sent back.
-If you copy again while a clipboard delivery is busy, the latest copy is queued for that phone.
-
-**Android → Windows:** Copy text, open Phone Connect, and select **Send clipboard** next to the PC.
-Android restricts background clipboard reading, so sending from the phone remains manual. The
-**Send clipboard** button is also available on Windows when automatic sync is off.
-
-Received text is automatically placed on the receiving device's clipboard. Use **Paste** or
-**Ctrl+V** in your other app. The **Clipboard history** shows the latest five received items,
-newest first. Select **Copy** on any item to reuse it, **Remove** to delete one item, or **Clear all**
-to empty the history.
-
-Clipboard sharing supports plain text up to 1 MiB per message, including Unicode and multiline text.
-The receiver holds up to five received clips in memory. The oldest is removed when a sixth arrives.
-History clears when the app restarts and is never saved to disk. Copying an item keeps it in history.
-Text travels through the authenticated TLS connection.
-
-**Automatically copy received text** is enabled by default in Settings. Turn it off to receive
-text into history without replacing your clipboard. This preference is saved on each device.
-Each new receipt is applied once. Changing settings or removing history does not copy old text again.
-
-On Android, connecting starts a background connection service with an ongoing **Phone Connect**
-notification. Allow notifications when Android asks so you can see the connection and use its
-**Disconnect** action. You can switch to another app or dismiss the Phone Connect screen while
-connected. On Windows, keep Phone Connect running or minimized.
-
-Developer Options and USB debugging are not required for clipboard receiving. Android can still
-stop the connection if you force-stop the app or restrict its background activity. Reconnect from
-the phone after restarting the app or losing the network connection.
-
-Android reads the clipboard when you press **Send clipboard** while the app has input focus.
-Windows checks its clipboard change counter while sync is enabled and a compatible phone is connected,
-and reads text when a new copy is detected. It also reads text on a manual **Send clipboard** press.
-Receiving writes the incoming text when automatic copying is enabled, and the **Copy**
-button can copy any saved history item again. [Android clipboard access](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste)
-
-## Control and phone screen mirroring
-
-Update both apps to Phase 4 and connect your paired devices. **Control** contains mouse and keyboard
-input; **Screen** is a separate tab for phone screen mirroring and its consent requests.
-
-- In Android **Control**, select **Request PC control**. In Windows **Control**, select **Allow once**
-  for this session or **Always allow** for future requests from this paired phone. To remove that
-  permission, use **Settings → Trusted devices → Always allow PC control** on Windows; turning it
-  off also stops current control. Unpairing removes the saved permission. Reconnecting alone does
-  not start control: the phone still explicitly requests a session.
-  The phone places a large touchpad above the Left/Middle/Right and **Keyboard** buttons, with
-  drag/scroll controls, Ctrl/Alt/Shift, and Esc/Tab/arrows underneath. **More** opens the remaining keys.
-  To select PC text, double-tap the touchpad and keep the second press down while moving, then lift
-  to release. Or hold **Left** with one finger and move another finger on the touchpad. You can also
-  toggle **Drag**, move to select, then toggle it off. Two fingers scroll.
-  Focus the target Windows app, tap **Keyboard**, and type in **Type on PC** on the phone. Text appears
-  immediately; backspace edits the typed text and Enter sends a Windows Enter key. **Clear** only
-  clears the phone's input context. Start a fresh field after moving the PC caret elsewhere.
-- In Windows **Screen**, select **Request phone screen**. The request appears in Android **Screen**;
-  select **Choose screen to share** and approve Android's screen-sharing dialog. Android can also
-  start with **Share phone screen**. Playback opens in its own resizable Windows window, sized
-  from the captured phone aspect ratio and available PC display. Rotation updates its size.
-  Closing the viewer stops sharing. Each session requires fresh Android consent.
-- Use **Stop control** or **Stop mirroring** on either device to end a session. Android also provides
-  a screen-sharing notification with a stop action. Disconnecting ends sessions and releases held input.
-
-Only one phone can control a PC at a time. Pending requests expire after 60 seconds. Reconnecting
-does not resume control or screen capture automatically. Screen-sharing frame rate is automatic,
-up to 60 fps. Capture pacing adjusts to the phone's measured encoding time and increases again
-when processing becomes faster. Actual playback also depends on display updates, the PC, and
-the connection. Only the latest unsent frame is kept, Windows decodes in memory, and the connection
-disables TCP's small-packet delay. There are no Balanced or Low latency profile controls.
-
-For wired mirroring, enable **USB tethering** in Android's network settings. In **Devices**,
-disconnect and reconnect the trusted PC using its USB/Ethernet adapter IPv4 address, then share as
-usual. USB debugging and ADB are not required. Actual latency depends on the phone, network, and PC;
-the app does not claim a measured latency advantage for either path yet. Screen sharing limits the
-longest image edge to 960 pixels and includes no audio.
-Android-protected content can appear blank. Windows input is subject to normal OS restrictions
-for elevated applications and secure desktop prompts.
-
-## GameMode (Phase 6 complete)
-
-Phase 6 is complete for the current release. Windows uses the ViGEmBus backend described below.
-Driver-free XInput support, broader game compatibility testing, and end-to-end latency benchmarks
-remain follow-up work.
-
-On Windows x64, open **GameMode**. If the driver is needed, select **Set up GameMode**
-and approve the Windows administrator prompt. The app image contains the signed
-ViGEmBus 1.22.0 package, so this step can run offline. An installed, compatible
-driver is reused. ViGEmBus is retired. [ViGEmBus release](https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0)
-
-Connect the paired phone and PC from **Devices**. On Android, open **GameMode**,
-then open the controller menu and choose **Connect PC**. In the Windows **GameMode** tab,
-select **Allow once** for this session or **Allow always** for this paired phone.
-Use **Revoke** in the tab to require approval again. Up to four approved phones
-can play at once, with a separate Xbox 360 controller for each phone. Physical
-controllers share the four Windows XInput slots.
-Use **Disconnect** or **Exit GameMode** on a phone to remove that phone's controller.
-Switching apps keeps the controller connected and releases its inputs until you return.
-Leaving GameMode returns Phone Connect to the previous screen orientation.
-
-For wireless GameMode, connect the phone and PC to the same local Wi-Fi network.
-Updated apps send controller input on a dedicated authenticated UDP connection.
-GameMode targets **250 Hz** during play. The Windows GameMode tab shows the target
-and how many updates actually arrive per second. The game samples input on its own
-schedule. Older GameMode versions that predate UDP use TLS for controller input.
-
-Xbox is the default layout. Open the controller menu with the three-dot button
-at the bottom left. Choose **Xbox**, **PlayStation**, or **Custom**.
-Custom uses the Xbox colors and control styling.
-The menu stays open when you switch layouts. The PlayStation layout uses Xbox button labels.
-Tap the center of either PlayStation stick to click LS or RS.
-The gamepad icon sends the Xbox Guide input.
-Drag the PlayStation touchpad to move the right stick. Lift your finger to
-release it, or tap the pad to send View. The Xbox and PlayStation
-layouts use the full landscape display and position controls around the camera cutout.
-Both sticks, stick clicks,
-the D-pad, face and shoulder buttons, and independent analog triggers share
-the same controller state. Slide a finger toward the top of a trigger to increase its travel.
-
-Select **Edit profile** in the controller menu to open the editor over the layout.
-Drag the **Edit profile** title to move the panel, or use **Hide** to set it aside.
-Use **Restore layout** to reset the current layout’s button positions, sizes, and visibility in the preview.
-Select **Save profile** to keep the changes for that layout on the phone.
-
-In a GameMode profile, open **Touch only** and choose **Tilt steering** or
-**Gyro aiming** when supported. Hold the phone in your playing position and tap
-**Recenter**. Gyro aiming keeps that center when you switch layouts and saves it for
-the next time you open GameMode on phones with a world-referenced rotation sensor.
-A touch on the corresponding stick takes over until
-released. With accelerometer steering, hold the screen upright enough to use it
-like a wheel. **Edit profile** has motion range, sensitivity, dead zone, and
-response curve settings. [Android motion sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion)
-
-Building the Windows x64 image requires the Visual Studio C++ desktop tools
-and Windows SDK 10.0.26100. The first build fetches and verifies the pinned
-ViGEmClient source and driver package, then includes their notices in the image.
-
-## Connection troubleshooting
-
-- The app uses TCP **47589** for connections and UDP **47589** for short-code discovery.
-  Allow the application through Windows Firewall on **private networks**.
-  The app does not change firewall settings itself.
-- Choose the actual Wi-Fi address, rather than a VPN, Bluetooth, or unused adapter.
-  Public IPs, hostnames, and IPv6 endpoints are rejected by the Phase 1 QR format.
-- Guest-network client isolation can block local connections even when both devices use the same Wi-Fi name.
-- Android keeps an active connection in the background with an ongoing notification. Automatic
-  reconnection is not implemented. Reconnect from the phone after a network interruption.
-- If the PC address changes, generate a fresh QR and confirm pairing again to update its saved endpoint.
-- If a code is immediately expired, check the clocks on both devices. If the PC identity changes,
-  revoke the old pairing and scan a fresh code.
-- **Disconnect** closes the channel and preserves trust. **Revoke pairing** removes local trust immediately
-  and notifies a connected peer. If the PC revoked while Android was offline, the phone clears the old entry
-  and prompts to pair again after its next connection attempt reaches that PC. If the phone revoked while
-  Windows was offline, create a new pairing code on Windows and start pairing from the phone.
-
-## Architecture and security
-
-- `androidApp`: Android entry point, Google QR scanner, local-network runtime permission, app-private storage.
-- `desktopApp`: desktop entry point and Windows packaging.
-- `shared/commonMain`: shared Compose screens, device/pairing/connection/transfer models, strict QR validation,
-  controller interface, and presentation state.
-- `shared/javaMain`: shared Android/JVM TLS sockets, RSA device authentication, persistent identities/trust,
-  QR generation, heartbeat lifecycle, consent-gated file streaming, text clipboard transport, remote session
-  consent/input/frame transport, and controller implementation.
-- `shared/jvmMain`: PC self-signed certificate creation, TLS server key setup, and owner-only storage permissions.
-
-The QR contains a random 256-bit one-use token, the public PC certificate fingerprint, endpoint, identity,
-and expiry. It contains no private key or reusable password. The phone pins the exact certificate before
-sending the invitation or identity. TLS 1.2 with ECDHE-RSA/AES-GCM encrypts the control channel.
-The PC challenges the phone to prove possession of its persistent RSA private key using SHA-256 signatures.
-The signed transcript binds the protocol version, connection mode, device identity, token, and fresh challenge.
-Reconnection requires the previously trusted device ID and public key. Both screens require confirmation for initial trust.
-Connections are bounded by handshake/read/consent timeouts and a limit of eight simultaneous inbound workers.
-
-Private identity material is stored in Android's `noBackupFilesDir` with app backup disabled, and in an
-owner-only `%LOCALAPPDATA%/PhoneConnect` directory on Windows. Keys are local files, not hardware-backed keys;
-this phase does not protect against compromise of the signed-in OS account. No application traffic uses a cloud relay.
-The initial trust anchor is the QR or random 12-character code shown on the PC. Discovery carries no pairing
-credentials. Manual lookup proves knowledge of the code on both sides, binds the proof to the TLS certificate,
-and then uses the same pinned pairing flow as the QR.
-
-## Code quality
-
-ktlint and Detekt cover `androidApp`, `desktopApp`, and every Kotlin source set in `shared`, including
-`commonMain`, `commonTest`, `javaMain`, Android, and JVM sources. Root and module Gradle Kotlin scripts
-are checked by ktlint. Generated sources, build outputs, and Gradle caches are excluded.
-
-The version catalog pins ktlint Gradle plugin **14.2.0**, ktlint **1.8.0**, and Detekt **2.0.0-alpha.6**.
-These were selected for the existing Kotlin **2.4.21**, Gradle **9.5.1**, AGP **9.3.3**, and JDK **21**
-daemon configuration. The local Gradle launcher is Java **25.0.1**. Detekt's newer Android support is
-currently prerelease; the older 1.23.x line targets substantially older Kotlin and AGP versions.
-See the [Detekt compatibility table](https://detekt.dev/docs/introduction/compatibility/) and
-[ktlint Gradle release notes](https://github.com/JLLeitschuh/ktlint-gradle/releases/tag/v14.2.0).
+Run the automated suites on Windows:
 
 ```powershell
-# Read-only analysis. Continue so all modules can produce reports even when findings exist.
+.\gradlew.bat :shared:jvmTest :shared:testAndroidHostTest :androidApp:testDebugUnitTest :desktopApp:test
+```
+
+Tests cover pairing and revocation, persistence, file and batch approval/cancellation, clipboard
+delivery and echo suppression, remote-session consent and cleanup, controller mapping and UDP
+validation, capture lifecycle, and video-frame handling. Hardware and game compatibility still
+require checks on real devices.
+
+```powershell
+# Formatting and source/type-aware analysis across modules
 .\gradlew.bat codeQuality --continue
 
-# Quality checks plus the project's existing tests and Android verification.
+# Full verification, including quality gates and tests
 .\gradlew.bat check --continue
-
-# Build applications independently of outstanding quality findings.
-.\gradlew.bat :androidApp:assembleDebug :desktopApp:jar
 ```
 
-Each module's `check` includes its `codeQuality` task. The root `check` includes all module checks.
-`codeQuality` runs both syntax analysis and the plugin's type-aware JVM and Android compilation tasks,
-including production and test variants. Common-only source sets receive syntax analysis and are also
-included in their supported platform compilations for type-aware checks.
+ktlint and Detekt versions are pinned in the version catalog. [`.editorconfig`](.editorconfig)
+owns formatting and Compose naming; [`config/detekt/detekt.yml`](config/detekt/detekt.yml) owns
+complexity, resource use, exception handling, and coroutine safety. Generated/build files are excluded,
+and Detekt's formatting wrapper is not used.
 
-Detekt [issue #9602](https://github.com/detekt/detekt/issues/9602) affects the touchpad `expect`/`actual`
-declarations with Kotlin 2.4. The shared main compilation tasks exclude only `control/Touchpad.kt`,
-`control/Touchpad.android.kt`, and `control/Touchpad.jvm.kt` from type-aware analysis. Those three files
-remain covered by ktlint and the normal Detekt source-set tasks. Remove this limited workaround when
-the upstream fragment support is fixed. No application code is changed to accommodate the analyzer.
+Reports are written to each module's `build/reports/ktlint` and `build/reports/detekt` directories.
+Violations fail the checks. Format only changed files; review findings instead of adding blanket
+suppressions or running a repository-wide formatter.
 
-`.editorconfig` controls ktlint formatting and naming, with Compose function naming supported.
-`config/detekt/detekt.yml` enables complexity, exception handling, cancellation safety, performance,
-resource management, and maintainability checks. Detekt's formatting wrapper is not installed, and its
-overlapping naming and layout checks are disabled. Analysis never formats or rewrites application code.
+## Privacy and security
 
-Reports are generated per task in each module's ignored build directory:
+- Pairing requires confirmation on both devices. The QR pins the PC certificate and carries a
+  short-lived, single-use invitation; reconnection checks saved device identity and trust.
+- TLS 1.2 encrypts the normal connection. GameMode's UDP packets use per-session AES-GCM keys,
+  sequence checks, and timeout-based input neutralization.
+- File downloads require recipient approval. PC control and GameMode require approval on Windows;
+  screen capture and camera access require approval on Android.
+- Device identities and trust are stored locally. Android backup is disabled for app data; Windows
+  uses an owner-only `%LOCALAPPDATA%/PhoneConnect` directory. Keys are files, not hardware-backed keys.
+- No account or cloud relay is used for sharing. Google's QR scanner is a separate Play services
+  dependency and may download its module. Avoid sharing pairing codes or private identity files.
 
-- `build/reports/ktlint`: plain text, Checkstyle XML, and SARIF.
-- `build/reports/detekt`: HTML, Checkstyle XML, Markdown, and SARIF.
+## Troubleshooting
 
-Existing violations are reported rather than silently baselined or globally ignored. A nonzero exit
-with findings is a failed quality gate, not a reason to refactor unrelated application logic in a
-tooling change. Format only files involved in the current change. Baseline generation and broad
-formatting require a separate review.
+| Problem | What to check |
+| --- | --- |
+| Windows blocks installation or startup | Check whether the message names Smart App Control or SmartScreen, then read [Before installation](#before-installation). Current Windows builds are unsigned. |
+| PC cannot be found | Use the PC's listed local IPv4 address with the pairing code. VPNs and isolated guest networks can block discovery. |
+| Connection is blocked | Permit Phone Connect on your private network in Windows Firewall. Default connection/discovery ports are TCP/UDP **47589**; GameMode also negotiates a UDP input port. |
+| Connection drops | Keep Windows running or minimized and allow Android connection notifications/background activity. Reconnect from the phone after a network interruption. |
+| Pairing invitation expired | Create a fresh invitation. Codes expire after two minutes; check both device clocks if a new code expires immediately. |
+| PC identity changed | Revoke the old pairing and pair again. Never accept an unexpected identity change. |
+| An option is unavailable | Update both apps to matching builds, reconnect, and check the feature's permission prompts. |
+| Camera is missing in another app | Keep Phone Connect running, start Webcam, and choose **Phone Connect Camera** in a DirectShow-compatible client. |
+| GameMode is unavailable | Complete **Set up GameMode**, reconnect, and check that XInput slots are available. |
 
-No GitHub Actions workflow currently exists. A future workflow can run `codeQuality --continue` and
-`check --continue`, then upload `**/build/reports/ktlint/**` and `**/build/reports/detekt/**` even if a
-verification step fails.
+## License and acknowledgements
 
-## Tests
+Phone Connect's source is licensed under [Apache License 2.0](LICENSE). Third-party components keep
+their own licenses and notices.
 
-```powershell
-.\gradlew.bat :shared:jvmTest :shared:testAndroidHostTest :desktopApp:test
-```
+### Libraries, native components, and assets
 
-Common tests validate QR parsing, expiry, local endpoint restrictions, Unicode identities, and transfer model bounds.
-JVM integration tests use real loopback TLS sockets to check consent, persistence, reconnection, identity updates,
-certificate pinning, wrong tokens, used-code replay, untrusted keys, revocation, file transfer consent,
-clipboard text delivery, remote-control consent and stop/disconnect cleanup, screen-session consent,
-payload bounds, and older-peer compatibility. Android host tests run the
-shared common suite plus installation persistence on the Android variant.
-Desktop sync tests cover new-copy detection, pause/reconnect behavior, bounded latest-copy queuing,
-recipient filtering, echo suppression, and the native Windows clipboard metadata APIs. They do not
-read or replace the user's clipboard contents.
-These automated socket tests complement testing between a physical phone and PC.
+The table covers the main dependency families and separately bundled native components/assets.
+Repository links point to committed notices; upstream links identify licenses or terms for dependencies
+whose license text is not stored as a separate source file here. Additional transitive dependencies
+retain their own licenses and notices.
 
-Protocol notes and validation results are recorded in `PHASE_1_STATUS.md`.
+| Component | Use | License or terms | License file or upstream path |
+| --- | --- | --- | --- |
+| Kotlin standard library and Kotlin Test | Runtime and Kotlin tests | Apache 2.0 | [Kotlin `license/LICENSE.txt`](https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt) |
+| Compose Multiplatform and Material 3 | Shared Android/Windows UI | Apache 2.0 | [Compose `LICENSE.txt`](https://github.com/JetBrains/compose-multiplatform/blob/master/LICENSE.txt) |
+| AndroidX and JetBrains AndroidX Lifecycle ports | Android integration, lifecycle, and UI state | Apache 2.0 | [AndroidX `LICENSE.txt`](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/LICENSE.txt) |
+| kotlinx.coroutines, including Swing integration | Background work and StateFlow | Apache 2.0 | [Coroutines `LICENSE.txt`](https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt) |
+| ZXing Core | Pairing QR generation | Apache 2.0 | [ZXing 3.5.3 `LICENSE`](https://github.com/zxing/zxing/blob/zxing-3.5.3/LICENSE) |
+| Bouncy Castle PKIX and supporting providers | Desktop certificate generation | Bouncy Castle License (MIT-style) | [Bouncy Castle license text](https://www.bouncycastle.org/licence.html) |
+| JNA and JNA Platform | Windows native calls | Apache 2.0 OR LGPL 2.1-or-later | [JNA 5.18.1 `LICENSE`](https://github.com/java-native-access/jna/blob/5.18.1/LICENSE) |
+| Google Code Scanner / Play services | Android QR scanning | ML Kit Terms of Service, incorporating Google APIs Terms of Service | [Google ML Kit terms](https://developers.google.com/ml-kit/terms) |
+| Skiko / Skia | Compose desktop graphics | Apache 2.0 / BSD 3-Clause, plus bundled third-party notices | [Skiko `LICENSE`](https://github.com/JetBrains/skiko/blob/master/LICENSE), [Skia `LICENSE`](https://skia.googlesource.com/skia/+/main/LICENSE) |
+| Softcam | Windows virtual-camera DLLs | MIT | [`SOFTCAM-LICENSE.txt`](desktopApp/src/main/resources/camera/SOFTCAM-LICENSE.txt) |
+| Microsoft DirectShow Base Classes | Native camera filter support | MIT | [`MICROSOFT-LICENSE.txt`](desktopApp/src/main/resources/camera/MICROSOFT-LICENSE.txt) |
+| ViGEmClient | Native virtual-gamepad bridge | MIT | [Pinned ViGEmClient `LICENSE`](https://github.com/nefarius/ViGEmClient/blob/b66d02d57e32cc8595369c53418b843e958649b4/LICENSE) |
+| ViGEmBus 1.22.0 | Optional bundled Windows gamepad driver | BSD 3-Clause | [ViGEmBus 1.22.0 `LICENSE`](https://github.com/nefarius/ViGEmBus/blob/v1.22.0/LICENSE) |
+| GitHub mark from Primer Octicons | Settings profile credit | MIT; GitHub marks retain their trademark terms | [`octicons-LICENSE.txt`](shared/src/commonMain/composeResources/files/octicons-LICENSE.txt), [GitHub logo guidance](https://brand.github.com/foundations/logo) |
+| JUnit 4 | JVM unit and integration tests | EPL 1.0 | [JUnit 4.13.2 `LICENSE-junit.txt`](https://github.com/junit-team/junit4/blob/r4.13.2/LICENSE-junit.txt) |
+| Bundled Java runtime | Runs the Windows application | GPLv2 with Classpath Exception where applicable; additional third-party licenses | `runtime/legal/` in the Windows application image; see the paths below. |
 
-## License
+### Build and quality tools
 
-Phone Connect is licensed under the [Apache License 2.0](LICENSE), except where otherwise noted.
-Third-party components retain their existing licenses and notices, including the
-[bundled camera components](desktopApp/src/main/resources/camera).
+| Tool | Use | License | Upstream license path |
+| --- | --- | --- | --- |
+| Gradle | Build automation | Apache 2.0 | [Gradle `LICENSE`](https://github.com/gradle/gradle/blob/master/LICENSE) |
+| ktlint | Kotlin formatting checks | MIT | [ktlint `LICENSE`](https://github.com/ktlint/ktlint/blob/master/LICENSE) |
+| Detekt | Kotlin static analysis | Apache 2.0 | [Detekt `LICENSE`](https://github.com/detekt/detekt/blob/main/LICENSE) |
+| Inno Setup | Windows EXE installer generation | Inno Setup License | [Inno Setup license text](https://jrsoftware.org/files/is/license.txt) |
+
+### License paths in build outputs
+
+- The GameMode build copies `ViGEmClient-LICENSE.txt` and `ViGEmBus-LICENSE.txt` into
+  `desktopApp/build/vigem-deps/resources/gamepad/x64/` and packages them with the native bridge
+  and driver installer. These are generated files, not source files to commit. See the
+  [build script](desktopApp/native/gamepad/vigem/build-runtime.ps1).
+- The Windows image includes `runtime/legal/java.base/LICENSE`,
+  `runtime/legal/java.base/ADDITIONAL_LICENSE_INFO`, `runtime/legal/java.base/ASSEMBLY_EXCEPTION`,
+  and the other modules' notices under `runtime/legal/`. In a development build, that directory is
+  `desktopApp/build/compose/binaries/main/app/phoneconnect/runtime/legal/`.
+- Keep the license and notice files supplied in dependency archives and native resources when
+  redistributing a build. The project's Apache 2.0 license does not replace third-party terms.

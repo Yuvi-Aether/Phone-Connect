@@ -25,6 +25,36 @@ import kotlin.test.assertTrue
 
 class ControlPermissionTest {
     @Test
+    fun automaticControlPermissionBelongsToTheAuthenticatedKey() {
+        ConnectionFixture(
+            pcInput =
+                object : PcInput {
+                    override fun apply(input: RemoteInput) = Unit
+
+                    override fun release() = Unit
+                },
+        ).use { devices ->
+            devices.pair()
+            val paired = devices.pcStore.trustedDevices().single()
+            devices.pcStore.saveTrust(
+                paired.copy(
+                    publicKey =
+                        kotlin.io.encoding.Base64.Default
+                            .encode(devices.pcStore.keys.public.encoded),
+                    alwaysAllowControl = true,
+                ),
+            )
+            devices.requestConsent(RemoteFeature.Control)
+            assertEquals(
+                RemotePhase.AwaitingConsent,
+                devices.pc.state.value.remoteSessions
+                    .single()
+                    .phase,
+            )
+        }
+    }
+
+    @Test
     fun allowOnceExpiresAndAlwaysAllowPersistsUntilDisabledOrUnpaired() {
         val events = java.util.concurrent.CopyOnWriteArrayList<RemoteInput>()
         ConnectionFixture(
@@ -195,7 +225,7 @@ class ControlPermissionTest {
                 val released =
                     runBlocking {
                         kotlinx.coroutines.withTimeoutOrNull(2000) {
-                            while (held.get() || hasRemoteAccess(devices, phone)) {
+                            while (held.get() || hasRemoteAccess(devices, phone) || !socket.isClosed) {
                                 delay(10)
                             }
                             true
@@ -204,10 +234,12 @@ class ControlPermissionTest {
                 assertEquals(
                     true,
                     released,
-                    "Revoking must release input before waiting for the socket writer",
+                    "Revoking must release input and close the socket even while its writer is blocked",
                 )
                 assertEquals(1, releases.get())
             }
+            awaitCondition { !isConnected(devices.phone) }
+            devices.phone.connect(pc)
             awaitCondition {
                 devices.phoneStore.trustedDevices().isEmpty() && !isConnected(devices.pc) && !isConnected(devices.phone)
             }

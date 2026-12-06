@@ -1,18 +1,25 @@
 package application.phoneconnect.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -21,6 +28,9 @@ import application.phoneconnect.model.DeviceIdentity
 import application.phoneconnect.model.DevicePlatform
 import application.phoneconnect.pairing.PhoneConnectController
 import application.phoneconnect.pairing.ThemePreference
+import org.jetbrains.compose.resources.painterResource
+import phoneconnect.shared.generated.resources.Res
+import phoneconnect.shared.generated.resources.github_mark
 
 @Composable
 internal fun SettingsTab(
@@ -55,6 +65,29 @@ internal fun SettingsTab(
     HorizontalDivider()
     Text("Clipboard", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
     ClipboardSettings(state, controller)
+}
+
+@Composable
+internal fun GitHubCredit(onError: (String) -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    HorizontalDivider()
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        TextButton(
+            onClick = {
+                runCatching { uriHandler.openUri("https://github.com/Yuvi-Aether") }
+                    .onFailure { onError("Cannot open GitHub. Visit github.com/Yuvi-Aether in your browser.") }
+            },
+        ) {
+            Icon(
+                painterResource(Res.drawable.github_mark),
+                contentDescription = "GitHub",
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Yuvi-Aether", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable

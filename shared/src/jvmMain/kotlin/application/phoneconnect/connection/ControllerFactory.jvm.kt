@@ -1,6 +1,7 @@
 package application.phoneconnect.connection
 
 import application.phoneconnect.control.PcInput
+import application.phoneconnect.files.clearIncompleteDownloads
 import application.phoneconnect.files.saveDownload
 import application.phoneconnect.gamepad.PcGamepad
 import application.phoneconnect.model.DevicePlatform
@@ -29,9 +30,9 @@ fun createController(
     pcInput: PcInput? = null,
     openGamepad: (() -> PcGamepad)? = null,
 ): Controller {
-    val directory =
-        File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "PhoneConnect")
+    val directory = desktopStorageDirectory()
     protectDesktopDirectory(directory)
+    clearIncompleteDownloads(directory)
     val store =
         InstallationStore(
             directory,
@@ -49,6 +50,9 @@ fun createController(
         openGamepad = openGamepad,
     )
 }
+
+internal fun desktopStorageDirectory(): File =
+    File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "PhoneConnect")
 
 internal fun protectDesktopDirectory(directory: File) {
     check(directory.isDirectory || directory.mkdirs()) { "Cannot create Phone Connect storage" }

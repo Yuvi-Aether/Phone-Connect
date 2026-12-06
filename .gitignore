@@ -18,6 +18,4 @@ captures
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
 
-PHONE_CONNECT_CODEX_BUILD_PLANNER.md
-BUILD_REQUIREMENTS.md
-/AGENTS.md
+/artifacts/

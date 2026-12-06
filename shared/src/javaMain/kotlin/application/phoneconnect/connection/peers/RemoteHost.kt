@@ -16,7 +16,12 @@ internal class RemoteHost(
     override fun publish(
         feature: RemoteFeature,
         state: RemoteSessionState?,
-    ) = peers.control.updateRemoteState(peerId, feature, state)
+    ) {
+        synchronized(peers.sessions) {
+            val current = peers.sessions[peerId]
+            if (current == null || current === socket) peers.control.updateRemoteState(peerId, feature, state)
+        }
+    }
 
     override fun frameReceived(
         feature: RemoteFeature,
@@ -36,7 +41,7 @@ internal class RemoteHost(
             it.identity.id == peerId &&
                 when (feature) {
                     RemoteFeature.Control -> {
-                        it.alwaysAllowControl
+                        trustedPhoneKey != null && it.publicKey == trustedPhoneKey && it.alwaysAllowControl
                     }
 
                     RemoteFeature.GameMode -> {

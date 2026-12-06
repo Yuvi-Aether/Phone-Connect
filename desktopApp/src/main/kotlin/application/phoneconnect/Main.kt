@@ -16,6 +16,7 @@ import application.phoneconnect.clipboard.copyClipboard
 import application.phoneconnect.clipboard.sendClipboard
 import application.phoneconnect.clipboard.setClipboardText
 import application.phoneconnect.connection.Controller
+import application.phoneconnect.connection.DesktopInstance
 import application.phoneconnect.connection.createController
 import application.phoneconnect.control.Input
 import application.phoneconnect.control.ScreenViewer
@@ -29,7 +30,18 @@ import application.phoneconnect.webcam.VirtualCamera
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.decodeToImageBitmap
 
-fun main() =
+fun main() {
+    runCatching { DesktopInstance.acquire().use { phoneConnectApplication() } }
+        .onFailure { error ->
+            application {
+                Window(onCloseRequest = ::exitApplication, title = "Phone Connect") {
+                    StartupFailure(error.message ?: "Cannot open device storage")
+                }
+            }
+        }
+}
+
+private fun phoneConnectApplication() =
     application {
         val appIcon =
             remember {

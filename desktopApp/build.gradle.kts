@@ -47,6 +47,58 @@ tasks.processResources {
     dependsOn(buildWindowsGamepad)
 }
 
+val installerActions = rootProject.layout.buildDirectory.dir("installer/windows")
+val installerPowerShell =
+    providers
+        .environmentVariable("SystemRoot")
+        .map { "$it/System32/WindowsPowerShell/v1.0/powershell.exe" }
+        .orElse("powershell.exe")
+val buildInstallerActions by tasks.registering(Exec::class) {
+    description = "Build and verify the shared Windows installer actions."
+    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    inputs.files(
+        rootProject.fileTree("Packaging") {
+            include("installer-actions*", "build-installer-actions.ps1")
+        },
+    )
+    outputs.files(
+        installerActions.map { it.file("PhoneConnectInstaller.dll") },
+        installerActions.map { it.file("installer-actions-test.exe") },
+    )
+    commandLine(
+        installerPowerShell.get(),
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        rootProject.file("Packaging/build-installer-actions.ps1"),
+        "-OutputDirectory",
+        installerActions.get().asFile,
+    )
+}
+val configureWindowsMsi by tasks.registering(Exec::class) {
+    description = "Add modern folder selection and uninstall guidance to the Windows MSI."
+    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    dependsOn(buildInstallerActions)
+    commandLine(
+        installerPowerShell.get(),
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        rootProject.file("Packaging/configure-msi.ps1"),
+        "-MsiDirectory",
+        layout.buildDirectory
+            .dir("compose/binaries/main/msi")
+            .get()
+            .asFile,
+        "-ActionsDll",
+        installerActions.get().file("PhoneConnectInstaller.dll").asFile,
+    )
+}
+
 compose.desktop {
     application {
         mainClass = "application.phoneconnect.MainKt"
@@ -54,11 +106,17 @@ compose.desktop {
         nativeDistributions {
             modules("jdk.crypto.ec")
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "application.phoneconnect"
+            packageName = "phoneconnect"
             packageVersion = "1.0.0"
             windows {
                 iconFile.set(project.file("src/main/resources/icons/phone-connect.ico"))
+                dirChooser = true
             }
         }
     }
+}
+
+tasks.matching { it.name == "packageMsi" }.configureEach {
+    dependsOn(buildInstallerActions)
+    finalizedBy(configureWindowsMsi)
 }

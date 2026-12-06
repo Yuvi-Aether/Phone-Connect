@@ -8,6 +8,19 @@ import kotlin.test.assertFailsWith
 
 class CaptureTest {
     @Test
+    fun keepsRotationWhileScreenIsOffAndResumesWhenItWakes() {
+        val rotation = CameraRotation(initialRotation = 1)
+        assertEquals(1, rotation.update(0, isInteractive = false))
+        assertEquals(3, rotation.update(3, isInteractive = true))
+        assertEquals(3, rotation.update(0, isInteractive = false))
+        assertEquals(3, rotation.update(2, isInteractive = false))
+        assertEquals(2, rotation.update(2, isInteractive = true))
+        assertEquals(0, rotation.update(0, isInteractive = true))
+        assertEquals(0, rotation.update(1, isInteractive = false))
+        assertEquals(1, rotation.update(1, isInteractive = true))
+    }
+
+    @Test
     fun mirrorsUprightVideoAndKeepsChromaPairsTogether() {
         val frame = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 21, 11, 22, 12)
         val mirrored = frame.copyOf()

@@ -35,6 +35,7 @@ internal class PeerSessions(
     val fileSessions = ConcurrentHashMap<SSLSocket, Files>()
     val clipboardSessions = ConcurrentHashMap<SSLSocket, Clipboard>()
     val remoteSessions = ConcurrentHashMap<SSLSocket, RemoteSession>()
+    val writers = ConcurrentHashMap<SSLSocket, DataOutputStream>()
     val inputLock = Any()
     var inputOwner: SSLSocket? = null
     val webcamLock = Any()
@@ -53,6 +54,7 @@ internal class PeerSessions(
         protocol: String,
         trustedPhoneKey: String? = null,
     ) {
+        writers[socket] = output
         val baseProtocol = protocol.removeSuffix(FILE_BATCH_SUFFIX)
         if (baseProtocol != PROTOCOL) files.attachFiles(socket, output, remote, protocol.endsWith(FILE_BATCH_SUFFIX))
         if (baseProtocol in CLIPBOARD_PROTOCOLS) clipboard.attachClipboard(socket, output, remote)
@@ -74,6 +76,7 @@ internal class PeerSessions(
             remoteSessions[socket]?.handle(command, input) == true
 
     fun close(socket: SSLSocket) {
+        writers.remove(socket)
         fileSessions.remove(socket)?.close()
         clipboardSessions.remove(socket)?.close()
         remoteSessions.remove(socket)?.close()
@@ -91,7 +94,7 @@ internal class PeerSessions(
     }
 
     fun reportError(message: String) {
-        mutableState.update { it.copy(message = message) }
+        mutableState.update { it.withMessage(message) }
     }
 
     override fun approveIncomingFile(

@@ -17,15 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.Card
-import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,12 +31,6 @@ import application.phoneconnect.model.ConnectionStatus
 import application.phoneconnect.pairing.ThemePreference
 
 private const val TAB_TRANSITION_MILLIS = 220
-
-// shortcut: Material 3 exposes hover opacity through RippleAlpha; replace when its successor supports hover.
-internal val buttonFeedback =
-    RippleConfiguration(
-        rippleAlpha = RippleAlpha(draggedAlpha = 0.16f, focusedAlpha = 0.1f, hoveredAlpha = 0.12f, pressedAlpha = 0.1f),
-    )
 
 @Composable
 internal fun AppLayout(
@@ -164,9 +154,7 @@ internal fun AppTheme(
             ThemePreference.Light -> false
             ThemePreference.Dark -> true
         }
-    MaterialTheme(colorScheme = appColors(dark)) {
-        CompositionLocalProvider(LocalRippleConfiguration provides buttonFeedback, content = content)
-    }
+    MaterialTheme(colorScheme = appColors(dark), content = content)
 }
 
 @Composable

@@ -71,7 +71,7 @@ class NavigationTest {
             val hoveredPrimary =
                 colors.onPrimary
                     .copy(
-                        alpha = checkNotNull(buttonFeedback.rippleAlpha).hoveredAlpha,
+                        alpha = HOVER_CONTRAST_ALPHA,
                     ).compositeOver(colors.primary)
             val pairs =
                 listOf(
@@ -103,3 +103,6 @@ class NavigationTest {
         return (luminances.max() + 0.05f) / (luminances.min() + 0.05f)
     }
 }
+
+// Test a stronger overlay than Material 3's default hover state to keep a contrast margin.
+private const val HOVER_CONTRAST_ALPHA = 0.12f

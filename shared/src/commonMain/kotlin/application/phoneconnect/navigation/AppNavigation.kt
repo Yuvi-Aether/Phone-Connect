@@ -34,7 +34,7 @@ internal enum class AppTab(
     Home("Home"),
     Devices("Devices"),
     Control("Control", RemoteFeature.Control),
-    GameMode("Game mode", RemoteFeature.GameMode),
+    GameMode("Game Mode", RemoteFeature.GameMode),
     Screen("Screen", RemoteFeature.Screen),
     Webcam("Webcam", RemoteFeature.Webcam),
     Settings("Settings"),

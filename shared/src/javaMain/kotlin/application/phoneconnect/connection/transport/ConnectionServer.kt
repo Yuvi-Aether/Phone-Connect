@@ -124,7 +124,7 @@ internal class ConnectionServer(
                                 remote.id,
                                 ConnectionStatus.Connected,
                                 "Authenticated · Local network · TLS 1.2",
-                            ).copy(message = "Connected to ${remote.name}")
+                            ).withMessage("Connected to ${remote.name}")
                     }
                     receivePhone(socket, input, output, remote)
                 }
@@ -142,9 +142,19 @@ internal class ConnectionServer(
         } finally {
             runCatching { socket.close() }
             connection.features.close(socket)
-            remoteId?.let { id ->
-                connection.sessions.remove(id, socket)
-                connection.mutableState.update { it.withConnection(id, ConnectionStatus.Disconnected, "Disconnected") }
+            remoteId?.let { removePhone(it, socket) }
+        }
+    }
+
+    internal fun removePhone(
+        deviceId: String,
+        socket: SSLSocket,
+    ) {
+        synchronized(connection.sessions) {
+            if (connection.sessions.remove(deviceId, socket)) {
+                connection.mutableState.update {
+                    it.withConnection(deviceId, ConnectionStatus.Disconnected, "Disconnected")
+                }
             }
         }
     }
@@ -163,12 +173,9 @@ internal class ConnectionServer(
                 output.writeRevoked()
                 return@synchronized false
             }
-            check(
-                connection.sessions.putIfAbsent(
-                    remote.id,
-                    socket,
-                ) == null,
-            ) { "Device already connected" }
+            synchronized(connection.sessions) {
+                check(connection.sessions.putIfAbsent(remote.id, socket) == null) { "Device already connected" }
+            }
             onRegistered()
             val previous = connection.store.trustedDevices().find { it.identity.id == remote.id }
             connection.store.saveTrust(

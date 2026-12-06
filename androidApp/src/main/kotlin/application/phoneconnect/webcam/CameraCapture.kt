@@ -7,6 +7,8 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
+import android.view.WindowManager
 import application.phoneconnect.capture.CaptureReader
 import application.phoneconnect.connection.Controller
 import application.phoneconnect.control.RemoteFeature
@@ -19,6 +21,10 @@ internal class CameraCapture(
     private val sessionId: String,
     private val onFailure: () -> Unit,
 ) {
+    @Suppress("DEPRECATION")
+    private val display = context.getSystemService(WindowManager::class.java).defaultDisplay
+    private val power = context.getSystemService(PowerManager::class.java)
+    private val rotation = CameraRotation(display.rotation)
     private var thread: HandlerThread? = null
     private var camera: CameraDevice? = null
     private var capture: CameraCaptureSession? = null
@@ -87,7 +93,8 @@ internal class CameraCapture(
                 handler,
                 { isCurrent(token, front) },
                 { image ->
-                    val jpeg = cameraJpeg(context, image, sensor, front, controller.state.value.webcamMirrored)
+                    val displayRotation = rotation.update(display.rotation, power.isInteractive)
+                    val jpeg = cameraJpeg(displayRotation, image, sensor, front, controller.state.value.webcamMirrored)
                     if (isCurrent(token, front)) controller.sendWebcamFrame(peer, jpeg, sessionId)
                 },
                 ::fail,
